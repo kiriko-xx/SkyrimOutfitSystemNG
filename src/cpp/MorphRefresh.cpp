@@ -1453,11 +1453,17 @@ constexpr auto kVerifyDelay = std::chrono::milliseconds(350);
 				if (!IsGameThread() || GameState::IsLoading()) {
 					return;  // Keep pending actors for the next heartbeat; never spin the task pool.
 				}
-				DrainPending();
+				{
+					StepScope step("bake: pending bake");
+					DrainPending();
+				}
 				// Bursts of outfit changes are coalesced here, once a frame, so the engine
 				// is never asked to rebuild a biped again while it is still tearing the
 				// previous one down (that window is where the renderer used to crash).
-				SOS::Features::FlushDeferredRefresh();
+				{
+					StepScope step("bake: engine rebuild");
+					SOS::Features::FlushDeferredRefresh();
+				}
 			});
 		}
 
@@ -2165,8 +2171,76 @@ void RetryProviders()
 		}
 	}
 
+	namespace
+	{
+		// 1.5.94: see NoteStep in the header. Kept next to Tick() because both the
+		// watchdog and the report run on the Win32 timer thread that calls it.
+		inline constexpr std::int64_t kStepStuckMs = 4000;
+		inline constexpr std::int64_t kStepSlowMs = 250;
+		std::atomic<const char*> g_stepName{ nullptr };
+		std::atomic<std::int64_t> g_stepSinceMs{ 0 };
+		std::atomic<DWORD> g_stepThread{ 0 };
+		std::atomic<bool> g_stepReported{ false };
+
+		std::int64_t NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::steady_clock::now().time_since_epoch())
+			.count();
+		}
+
+		// Called from the timer thread only. A step that has not finished after
+		// kStepStuckMs means the thread that entered it is wedged inside an engine
+		// call, so the line names the step, the thread and what is still queued.
+		void ReportStuckStep()
+		{
+			const auto* what = g_stepName.load(std::memory_order_relaxed);
+			if (!what) {
+				return;
+			}
+			const auto since = g_stepSinceMs.load(std::memory_order_relaxed);
+			if (since == 0) {
+				return;
+			}
+			const auto elapsed = NowMs() - since;
+			if (elapsed < kStepStuckMs || g_stepReported.exchange(true, std::memory_order_relaxed)) {
+				return;
+			}
+			SKSE::log::warn(
+				"MorphRefresh: thread {} has been inside '{}' for {} ms without coming back, so the game is stuck there. "
+				"The bake task is {}, the poll is {} and the UI queue still holds a task: {}. "
+				"The game has to be killed; report this line together with the whole log.",
+				g_stepThread.load(std::memory_order_relaxed), what, elapsed,
+				morphPush::g_taskQueued.load(std::memory_order_relaxed) ? "queued" : "clear",
+				g_pollPending ? "pending" : "clear",
+				g_uiQueueProbe.pending.load(std::memory_order_relaxed) ? "yes" : "no");
+		}
+	}
+
+	void NoteStep(const char* a_what)
+	{
+		g_stepSinceMs.store(NowMs(), std::memory_order_relaxed);
+		g_stepThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+		g_stepReported.store(false, std::memory_order_relaxed);
+		g_stepName.store(a_what, std::memory_order_relaxed);
+	}
+
+	void ClearStep()
+	{
+		const auto* what = g_stepName.exchange(nullptr, std::memory_order_relaxed);
+		if (!what) {
+			return;
+		}
+		const auto since = g_stepSinceMs.exchange(0, std::memory_order_relaxed);
+		const auto elapsed = NowMs() - since;
+		if (elapsed >= kStepSlowMs) {
+			SKSE::log::debug("MorphRefresh: '{}' took {} ms on thread {}.", what, elapsed, GetCurrentThreadId());
+		}
+	}
+
 	void Tick()
 	{
+		ReportStuckStep();
 		if (GameState::IsLoading()) {
 			return;
 		}
@@ -2221,15 +2295,33 @@ void RetryProviders()
 					}
 				}
 				const auto coveredMask = CoveredSlotMask(player->GetFormID());
-				HairTintDiagnostics::SampleOnMainThread(coveredMask);
-				HairTintRecovery::Drain(player, coveredMask);
+				// Every step is named so a hang inside an engine call is still identifiable
+				// in the log after the game froze (see ReportStuckStep).
+				{
+					StepScope step("poll: hair tint diagnostics");
+					HairTintDiagnostics::SampleOnMainThread(coveredMask);
+				}
+				{
+					StepScope step("poll: hair tint recovery");
+					HairTintRecovery::Drain(player, coveredMask);
+				}
 				if (retryProviders) {
+					StepScope step("poll: provider retry");
 					RetryProviders();
 				}
-				DrainRaceMenuSlider();
-				PollOnMainThread();
+				{
+					StepScope step("poll: race menu slider");
+					DrainRaceMenuSlider();
+				}
+				{
+					StepScope step("poll: morph providers");
+					PollOnMainThread();
+				}
 				// Consume observer requests on this accepted task, not a second pool task.
-				DrainPending();
+				{
+					StepScope step("poll: pending bake");
+					DrainPending();
+				}
 				g_pollTrace.completed.fetch_add(1, std::memory_order_relaxed);
 				g_pollTrace.Report();
 			});

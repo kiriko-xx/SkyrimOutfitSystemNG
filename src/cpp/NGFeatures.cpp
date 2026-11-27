@@ -41,8 +41,40 @@ namespace SOS::Features
 		}
 	}
 
+	namespace
+	{
+		// 1.5.94: one engine rebuild at a time per thread. The skinning pass that runs
+		// while the engine rebuilds the biped asks for another rebuild from inside the
+		// first one; doing that is what left the game frozen when the random key was
+		// pressed in a burst, because the biped was torn down again while it was still
+		// being filled. The inner request is dropped, the outer call finishes the job.
+		thread_local bool g_inRefresh{ false };
+	}
+
 	void RefreshActor(RE::Actor* a_actor)
 	{
+		if (!a_actor) {
+			return;
+		}
+		if (g_inRefresh) {
+			// See g_inRefresh: a rebuild asked for from inside a rebuild is dropped. Nothing
+			// the player asked for is lost - the rebuild that is already running ends with
+			// the same outfit assigned, and the next press schedules its own.
+			SKSE::log::debug("Custom: a rebuild asked for from inside one was skipped for {:08X}.", a_actor->GetFormID());
+			return;
+		}
+		struct Guard
+		{
+			Guard() { g_inRefresh = true; }
+			~Guard()
+			{
+				MorphRefresh::ClearStep();
+				g_inRefresh = false;
+			}
+		} guard;
+		// 1.5.94: the engine call below is where a freeze would happen, and a frozen
+		// game cannot log. The name is left behind for the timer thread to report.
+		MorphRefresh::NoteStep("engine rebuild (SetEquipFlag + UpdateEquipment)");
 		// Keep one refresh path for the whole plugin: refreshArmorFor also runs
 		// the per-mod follow ups (Procedural Armor Damage diagnostics and the
 		// Faster HDT-SMP reset), which the menu and the quick picker used to
@@ -66,6 +98,7 @@ namespace SOS::Features
 		bool g_refreshSeen{ false };
 		std::chrono::steady_clock::time_point g_refreshDue{};
 		std::chrono::steady_clock::time_point g_refreshLast{};
+
 	}
 
 	void RequestRefresh(RE::Actor* a_actor)
@@ -95,6 +128,11 @@ namespace SOS::Features
 
 	void FlushDeferredRefresh()
 	{
+		if (g_inRefresh) {
+			// The pending wish stays for the next frame; rebuilding a biped from inside a
+			// rebuild is exactly what froze the game.
+			return;
+		}
 		RE::FormID pending = 0;
 		std::uint32_t coalesced = 0;
 		{

@@ -59,5 +59,23 @@ namespace SOS::MorphRefresh
 	// Same as RunIllusionCycle, for call sites that phrase it as a re-application.
 	void ScheduleReillusion(RE::Actor* a_actor);
 
+	// 1.5.94 hang probe. A frozen game cannot log, so every long step the main
+	// thread enters leaves its name in a few atomics. The Win32 timer thread that
+	// drives Tick() reads that name back and reports it when the step never ends,
+	// which is what tells a wedged engine call apart from a slow one. The name is
+	// always a string literal, so it stays valid from any thread.
+	void NoteStep(const char* a_what);
+	void ClearStep();
+
+	// Marks one step for as long as it lives: an early return or an exception
+	// still clears it, so the watchdog never reports a step that already ended.
+	struct StepScope
+	{
+		explicit StepScope(const char* a_what) { NoteStep(a_what); }
+		~StepScope() { ClearStep(); }
+		StepScope(const StepScope&) = delete;
+		StepScope& operator=(const StepScope&) = delete;
+	};
+
 	bool Available();
 }
