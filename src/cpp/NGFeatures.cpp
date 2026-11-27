@@ -49,6 +49,20 @@ namespace SOS::Features
 		// pressed in a burst, because the biped was torn down again while it was still
 		// being filled. The inner request is dropped, the outer call finishes the job.
 		thread_local bool g_inRefresh{ false };
+
+		// 1.5.95: every rebuild gets a sequence number and a start line, so a crash log
+		// can be lined up against the rebuilds that ran just before it. A rebuild that
+		// kills the game never reaches its finish line, which is the useful half of the
+		// pair: the last start without a finish names the call that never came back.
+		std::atomic<unsigned> g_rebuildSeq{ 0 };
+		std::atomic<std::int64_t> g_rebuildStartMs{ 0 };
+		std::atomic<std::int64_t> g_rebuildEndMs{ 0 };
+
+		std::int64_t NowMs()
+		{
+			using namespace std::chrono;
+			return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+		}
 	}
 
 	void RefreshActor(RE::Actor* a_actor)
@@ -75,11 +89,24 @@ namespace SOS::Features
 		// 1.5.94: the engine call below is where a freeze would happen, and a frozen
 		// game cannot log. The name is left behind for the timer thread to report.
 		MorphRefresh::NoteStep("engine rebuild (SetEquipFlag + UpdateEquipment)");
+		// 1.5.95: bracketed by a start line and a finish line carrying the same number.
+		// The gap to the previous one is printed too - a burst shows up as a run of
+		// short gaps, and the rebuild that never prints its finish is the one that
+		// took the main thread down.
+		const auto seq = g_rebuildSeq.fetch_add(1, std::memory_order_relaxed) + 1;
+		const auto startedMs = NowMs();
+		const auto previousEndMs = g_rebuildEndMs.load(std::memory_order_relaxed);
+		g_rebuildStartMs.store(startedMs, std::memory_order_relaxed);
+		SKSE::log::debug("Custom: engine rebuild #{:08X} starting ({} ms after the previous one finished).",
+			a_actor->GetFormID(), seq, previousEndMs ? startedMs - previousEndMs : 0);
 		// Keep one refresh path for the whole plugin: refreshArmorFor also runs
 		// the per-mod follow ups (Procedural Armor Damage diagnostics and the
 		// Faster HDT-SMP reset), which the menu and the quick picker used to
 		// miss when they only poked the AI process directly.
 		::OutfitSystem::refreshArmorFor(a_actor);
+		const auto endedMs = NowMs();
+		g_rebuildEndMs.store(endedMs, std::memory_order_relaxed);
+		SKSE::log::debug("Custom: engine rebuild #{} finished for {:08X} after {} ms.", seq, a_actor->GetFormID(), endedMs - startedMs);
 	}
 
 	namespace
@@ -90,7 +117,15 @@ namespace SOS::Features
 		// is exactly where the crashes reported while pressing the key in a burst land
 		// (culling pass on a freed node). One press at a time never reaches the gap, so
 		// normal use is unchanged.
-		inline constexpr auto kRefreshGap = std::chrono::milliseconds(90);
+		//
+		// 1.5.95: the gap is [Debug] RebuildGapMs now, so a crash that only happens
+		// while the outfit is switched again and again can be isolated without a new
+		// build - raise it and the burst collapses into one rebuild every N ms,
+		// set it to 0 and every press rebuilds as before.
+		std::chrono::milliseconds RefreshGap()
+		{
+			return std::chrono::milliseconds(std::clamp(Settings::Get().rebuildGapMs, 0, 5000));
+		}
 
 		std::mutex g_refreshMutex;
 		RE::FormID g_refreshPendingActor{ 0 };
@@ -109,7 +144,8 @@ namespace SOS::Features
 		const auto now = std::chrono::steady_clock::now();
 		{
 			std::lock_guard lock(g_refreshMutex);
-			if (!g_refreshSeen || now - g_refreshLast >= kRefreshGap) {
+			const auto gap = RefreshGap();
+			if (!g_refreshSeen || now - g_refreshLast >= gap) {
 				g_refreshSeen = true;
 				g_refreshLast = now;
 				g_refreshPendingActor = 0;
@@ -118,7 +154,7 @@ namespace SOS::Features
 				// Too soon: remember the wish, the poll below performs it once the gap
 				// has passed. The last press wins, so nothing the player asked for is lost.
 				g_refreshPendingActor = a_actor->GetFormID();
-				g_refreshDue = g_refreshLast + kRefreshGap;
+				g_refreshDue = g_refreshLast + gap;
 				++g_refreshCoalesced;
 				return;
 			}

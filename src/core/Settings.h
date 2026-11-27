@@ -57,6 +57,17 @@ namespace SOS
 		// [Debug] - lets the user disable parts of the plugin to isolate a crash.
 		bool installHooks{ true };
 
+		// [Debug] - smallest gap in milliseconds between two engine rebuilds.
+		// Every outfit change asks the engine to throw the actor's whole biped
+		// away and build it again; a burst of changes does that several times a
+		// second, and that churn is the only thing this plugin does to the scene
+		// graph the crash logs die in. Presses closer together than this gap are
+		// merged and the last one wins, so nothing the player asked for is lost.
+		// 0 keeps every press (the behaviour before 1.5.95). This is the knob to
+		// isolate a crash that only happens while the outfit is switched again
+		// and again.
+		int rebuildGapMs{ 90 };
+
 		// [Compatibility] - targeted integrations with mods that ask the game what
 		// the player is wearing. The generic Papyrus "perception" hooks were
 		// removed: no installed mod called them.

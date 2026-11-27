@@ -47,9 +47,18 @@ Assert-Contains $header 'void FlushDeferredRefresh();' 'the deferred flush is de
 
 $features = Read-RepoFile 'src/cpp/NGFeatures.cpp'
 Assert-Contains $features '#include <chrono>' 'the gap is expressed in time'
-Assert-Contains $features 'inline constexpr auto kRefreshGap = std::chrono::milliseconds(90);' 'a rebuild gap is defined'
+# 1.5.95: the gap is a setting ([Debug] RebuildGapMs) instead of a constant, so a crash that
+# only happens while the outfit is switched in a burst can be isolated in the ini: raising it
+# merges a burst into one rebuild every N ms, 0 rebuilds on every press again.
+Assert-Contains $features 'std::chrono::milliseconds RefreshGap()' 'the rebuild gap is read through one helper'
+Assert-Contains $features 'Settings::Get().rebuildGapMs' 'the rebuild gap comes from the ini'
+$settings = Read-RepoFile 'src/core/Settings.h'
+Assert-Contains $settings 'int rebuildGapMs{ 90 };' 'the default rebuild gap is 90 ms'
+$settingsCpp = Read-RepoFile 'src/core/Settings.cpp'
+Assert-Contains $settingsCpp 'ini.GetLongValue("Debug", "RebuildGapMs", rebuildGapMs)' 'the gap is read from [Debug] RebuildGapMs'
+Assert-Contains $settingsCpp 'ini.SetLongValue("Debug", "RebuildGapMs", rebuildGapMs)' 'the gap is written back to the ini'
 Assert-Contains $features 'g_refreshPendingActor = a_actor->GetFormID();' 'a press inside the gap remembers which actor to rebuild'
-Assert-Contains $features 'g_refreshDue = g_refreshLast + kRefreshGap;' 'the deferred rebuild is due when the gap has passed'
+Assert-Contains $features 'g_refreshDue = g_refreshLast + gap;' 'the deferred rebuild is due when the gap has passed'
 Assert-Contains $features 'RE::TESForm::LookupByID<RE::Actor>(pending)' 'the deferred rebuild resolves the actor again instead of holding a pointer'
 Assert-Contains $features 'were coalesced into one engine rebuild' 'a coalesced burst is visible in the log'
 
@@ -86,8 +95,8 @@ if ($guardAt -lt 0 -or $releaseAt -lt 0 -or $guardAt -gt $releaseAt) {
 
 # 4) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 93) {
-    Write-Output 'FAIL the version is below 1.5.93'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 95) {
+    Write-Output 'FAIL the version is below 1.5.95'
     $failures++
 }
 

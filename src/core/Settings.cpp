@@ -99,6 +99,12 @@ namespace SOS
 		quickslotsEnabled = ini.GetBoolValue("General", "QuickslotsEnabled", quickslotsEnabled);
 		extraLogging = ini.GetBoolValue("Debug", "ExtraLogging", extraLogging);
 		installHooks = ini.GetBoolValue("Debug", "InstallHooks", installHooks);
+		rebuildGapMs = static_cast<int>(ini.GetLongValue("Debug", "RebuildGapMs", rebuildGapMs));
+		if (rebuildGapMs < 0) {
+			rebuildGapMs = 0;
+		} else if (rebuildGapMs > 5000) {
+			rebuildGapMs = 5000;
+		}
 
 		compatAdvancedNudityDetection = ini.GetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		compatProceduralArmorDamage = ini.GetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
@@ -229,6 +235,7 @@ namespace SOS
 		ini.SetBoolValue("General", "QuickslotsEnabled", quickslotsEnabled);
 		ini.SetBoolValue("Debug", "ExtraLogging", extraLogging);
 		ini.SetBoolValue("Debug", "InstallHooks", installHooks);
+		ini.SetLongValue("Debug", "RebuildGapMs", rebuildGapMs);
 		ini.SetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		ini.SetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		ini.SetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);
