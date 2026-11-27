@@ -1454,6 +1454,10 @@ constexpr auto kVerifyDelay = std::chrono::milliseconds(350);
 					return;  // Keep pending actors for the next heartbeat; never spin the task pool.
 				}
 				DrainPending();
+				// Bursts of outfit changes are coalesced here, once a frame, so the engine
+				// is never asked to rebuild a biped again while it is still tearing the
+				// previous one down (that window is where the renderer used to crash).
+				SOS::Features::FlushDeferredRefresh();
 			});
 		}
 

@@ -1,0 +1,98 @@
+$ErrorActionPreference = 'Stop'
+# Static guard for what 1.5.93 does about the crashes reported while pressing the random key in
+# the quick picker in a burst (dozens to hundreds of presses, then a crash on leaving the menu).
+#
+# Four crash logs were read. They die in three unrelated subsystems (light culling, the
+# allocator, combat pathing) and no frame of any of them is inside this plugin, but all of them
+# walk a node that has already been freed. The only two things this plugin does at the speed of
+# the key are: asking the engine to rebuild the whole biped on every press, and releasing the
+# clones of slots that leave the display set. 1.5.93 therefore
+#   1) rate limits the rebuild - the last press wins, the queue is pumped once a frame and from
+#      the picker itself, so a burst is coalesced instead of rebuilding dozens of times a second;
+#   2) refuses to release a clone another slot still points at (shared ModelDB entries), because
+#      that is a use after free for whatever the renderer kept for that node.
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$failures = 0
+
+function Read-RepoFile([string]$relative) {
+    $path = Join-Path $root $relative
+    if (-not (Test-Path $path)) { throw "missing $relative" }
+    return (Get-Content -Raw -LiteralPath $path)
+}
+
+function Assert-Contains([string]$text, [string]$needle, [string]$label) {
+    if ($text.Contains($needle)) { return }
+    Write-Output "FAIL $label (missing: $needle)"
+    $script:failures++
+}
+
+function Assert-Absent([string]$text, [string]$needle, [string]$label) {
+    if (-not $text.Contains($needle)) { return }
+    Write-Output "FAIL $label (unexpected: $needle)"
+    $script:failures++
+}
+
+function Get-Block([string]$text, [string]$startMarker, [string]$endMarker) {
+    $start = $text.IndexOf($startMarker)
+    if ($start -lt 0) { throw "start marker not found: $startMarker" }
+    $end = $text.IndexOf($endMarker, $start)
+    if ($end -lt 0) { throw "end marker not found after start: $endMarker" }
+    return $text.Substring($start, $end - $start)
+}
+
+# 1) the engine rebuild is rate limited, and the last press is never lost
+$header = Read-RepoFile 'src/cpp/include/NGFeatures.h'
+Assert-Contains $header 'void RequestRefresh(RE::Actor* a_actor);' 'the rate limited refresh is declared'
+Assert-Contains $header 'void FlushDeferredRefresh();' 'the deferred flush is declared'
+
+$features = Read-RepoFile 'src/cpp/NGFeatures.cpp'
+Assert-Contains $features '#include <chrono>' 'the gap is expressed in time'
+Assert-Contains $features 'inline constexpr auto kRefreshGap = std::chrono::milliseconds(90);' 'a rebuild gap is defined'
+Assert-Contains $features 'g_refreshPendingActor = a_actor->GetFormID();' 'a press inside the gap remembers which actor to rebuild'
+Assert-Contains $features 'g_refreshDue = g_refreshLast + kRefreshGap;' 'the deferred rebuild is due when the gap has passed'
+Assert-Contains $features 'RE::TESForm::LookupByID<RE::Actor>(pending)' 'the deferred rebuild resolves the actor again instead of holding a pointer'
+Assert-Contains $features 'were coalesced into one engine rebuild' 'a coalesced burst is visible in the log'
+
+$assign = Get-Block $features 'bool AssignOutfit(RE::Actor* a_actor, const char* a_name)' 'std::string RandomOutfit('
+Assert-Contains $assign 'RequestRefresh(a_actor);' 'assigning an outfit goes through the rate limited refresh'
+Assert-Absent $assign 'RefreshActor(a_actor);' 'assigning an outfit does not rebuild the biped on every press'
+
+# 2) the queue is pumped once a frame and also while the picker window is open
+$morph = Read-RepoFile 'src/cpp/MorphRefresh.cpp'
+Assert-Contains $morph 'SOS::Features::FlushDeferredRefresh();' 'the frame poll pumps the deferred rebuild'
+if ($morph.IndexOf('DrainPending();') -gt $morph.IndexOf('SOS::Features::FlushDeferredRefresh();')) {
+    Write-Output 'FAIL the flush belongs to the same main thread task as the rest of the poll'
+    $failures++
+}
+
+$menu = Read-RepoFile 'src/cpp/MenuUI.cpp'
+$pickerBody = Get-Block $menu 'void RenderQuickPickerBody()' 'void RenderQuickPicker()'
+Assert-Contains $pickerBody 'SOS::Features::FlushDeferredRefresh();' 'the open picker pumps the deferred rebuild itself'
+
+# 3) a clone that another slot still uses is never released
+$patches = Read-RepoFile 'src/cpp/hooking/Patches.cpp'
+Assert-Contains $patches 'bool CloneSharedWithOtherSlot(const RE::BipedAnim* a_anim, std::uint32_t a_bit)' 'there is one helper that answers whether a clone is shared'
+Assert-Contains $patches 'if (a_anim->objects[other].partClone.get() == clone) return true;' 'the other third person slots are checked'
+Assert-Contains $patches 'if (a_anim->bufferedObjects[other].partClone.get() == clone) return true;' 'the buffered (first person) slots are checked too'
+Assert-Contains $patches 'if (CloneSharedWithOtherSlot(anim, bit)) {' 'the stale slot loop asks before it releases anything'
+Assert-Contains $patches 'still share their clone with another slot' 'a skipped release is visible in the log'
+
+$guardAt = $patches.IndexOf('if (CloneSharedWithOtherSlot(anim, bit)) {')
+$releaseAt = $patches.IndexOf('RE::BipedAnimAugments::ClearBipedPart(anim, &anim->objects[bit], true, 0);')
+if ($guardAt -lt 0 -or $releaseAt -lt 0 -or $guardAt -gt $releaseAt) {
+    Write-Output 'FAIL the shared clone check has to run before the clone is released'
+    $failures++
+}
+
+# 4) version
+$version = Read-RepoFile 'src/cpp/include/version.h'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 93) {
+    Write-Output 'FAIL the version is below 1.5.93'
+    $failures++
+}
+
+if ($failures -ne 0) {
+    Write-Output "RAPID_REFRESH_FAILED $failures"
+    exit 1
+}
+Write-Output 'RAPID_REFRESH_OK: the engine rebuild is rate limited and a shared clone is never released'

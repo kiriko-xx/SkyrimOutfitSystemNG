@@ -15,6 +15,13 @@ namespace SOS::Features
 	// visible immediately (same two calls the Papyrus RefreshArmorFor uses).
 	void RefreshActor(RE::Actor* a_actor);
 
+	// Same refresh, rate limited: when outfits are assigned in quick succession
+	// the engine rebuild is coalesced into one update per gap instead of one per
+	// press. FlushDeferredRefresh() is called once a frame from the main thread
+	// poll, so a burst never leaves the last press unapplied.
+	void RequestRefresh(RE::Actor* a_actor);
+	void FlushDeferredRefresh();
+
 	// Outfit names, optionally restricted to favourites, sorted case-insensitively.
 	std::vector<std::string> OutfitNames(bool a_favoritesOnly);
 

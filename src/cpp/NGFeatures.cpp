@@ -2,6 +2,8 @@
 #include "OutfitSystem.h"
 
 #include <algorithm>
+#include <chrono>
+#include <mutex>
 #include <fstream>
 #include <random>
 #include <sstream>
@@ -46,6 +48,72 @@ namespace SOS::Features
 		// Faster HDT-SMP reset), which the menu and the quick picker used to
 		// miss when they only poked the AI process directly.
 		::OutfitSystem::refreshArmorFor(a_actor);
+	}
+
+	namespace
+	{
+		// Every press of the random key in the quick picker asks the engine to rebuild
+		// the whole biped. Two rebuilds closer together than this leave the model of
+		// the first one being torn down while the renderer is still walking it - which
+		// is exactly where the crashes reported while pressing the key in a burst land
+		// (culling pass on a freed node). One press at a time never reaches the gap, so
+		// normal use is unchanged.
+		inline constexpr auto kRefreshGap = std::chrono::milliseconds(90);
+
+		std::mutex g_refreshMutex;
+		RE::FormID g_refreshPendingActor{ 0 };
+		std::uint32_t g_refreshCoalesced{ 0 };
+		bool g_refreshSeen{ false };
+		std::chrono::steady_clock::time_point g_refreshDue{};
+		std::chrono::steady_clock::time_point g_refreshLast{};
+	}
+
+	void RequestRefresh(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return;
+		}
+		const auto now = std::chrono::steady_clock::now();
+		{
+			std::lock_guard lock(g_refreshMutex);
+			if (!g_refreshSeen || now - g_refreshLast >= kRefreshGap) {
+				g_refreshSeen = true;
+				g_refreshLast = now;
+				g_refreshPendingActor = 0;
+				g_refreshCoalesced = 0;
+			} else {
+				// Too soon: remember the wish, the poll below performs it once the gap
+				// has passed. The last press wins, so nothing the player asked for is lost.
+				g_refreshPendingActor = a_actor->GetFormID();
+				g_refreshDue = g_refreshLast + kRefreshGap;
+				++g_refreshCoalesced;
+				return;
+			}
+		}
+		RefreshActor(a_actor);
+	}
+
+	void FlushDeferredRefresh()
+	{
+		RE::FormID pending = 0;
+		std::uint32_t coalesced = 0;
+		{
+			std::lock_guard lock(g_refreshMutex);
+			if (g_refreshPendingActor == 0 || std::chrono::steady_clock::now() < g_refreshDue) {
+				return;
+			}
+			pending = g_refreshPendingActor;
+			coalesced = g_refreshCoalesced;
+			g_refreshPendingActor = 0;
+			g_refreshCoalesced = 0;
+			g_refreshLast = std::chrono::steady_clock::now();
+		}
+		auto* actor = RE::TESForm::LookupByID<RE::Actor>(pending);
+		if (!actor) {
+			return;
+		}
+		SKSE::log::debug("Custom: {} rapid outfit change(s) for {:08X} were coalesced into one engine rebuild.", coalesced, pending);
+		RefreshActor(actor);
 	}
 
 	std::vector<std::string> OutfitNames(bool a_favoritesOnly)
@@ -321,7 +389,11 @@ namespace SOS::Features
 		// RefreshActor drives the AI equip path, which can call straight back
 		// into the skinning hooks on the render thread. Never do that with the
 		// outfit store lock held.
-		RefreshActor(a_actor);
+		// Rate limited on purpose: a burst of presses in the quick picker used to ask
+		// the engine for a full rebuild dozens of times a second, and each rebuild
+		// destroys the model the previous one still hands to the renderer. The last
+		// press wins; the main thread poll performs it once the gap has passed.
+		RequestRefresh(a_actor);
 		return true;
 	}
 

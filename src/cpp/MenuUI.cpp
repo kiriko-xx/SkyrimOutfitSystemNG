@@ -617,6 +617,11 @@ namespace SOS::Menu
 		// registered window render function without an ImGui::Begin/End pair.
 		void RenderQuickPickerBody()
 		{
+			// A press that comes too soon after the previous rebuild only records the
+			// wish (see Features::RequestRefresh). Pumping the queue here keeps the
+			// switch happening while the window is open; the frame poll covers the
+			// rest of the time.
+			SOS::Features::FlushDeferredRefresh();
 			if (g_quickRefreshPending.exchange(false, std::memory_order_acq_rel)) {
 				g_quickSignature.clear();
 				RefreshQuickList();

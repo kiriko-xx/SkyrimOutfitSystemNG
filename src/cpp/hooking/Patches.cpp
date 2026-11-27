@@ -412,6 +412,24 @@ namespace Hooking {
             return nullptr;
         }
 
+        // One clone can be reachable from more than one slot: the same ModelDB entry is
+        // handed out again when an armature covers several of them, and the buffered
+        // (first person) copy mirrors the third person one. Releasing such a clone from
+        // one slot leaves the other slot - and any list the renderer kept for it -
+        // pointing at freed memory, which is a use after free on the next cull pass.
+        // Such a clone is therefore never released here; the engine drops it with the
+        // rest of the biped when the slot is rebuilt.
+        bool CloneSharedWithOtherSlot(const RE::BipedAnim* a_anim, std::uint32_t a_bit) {
+            const auto* clone = a_anim->objects[a_bit].partClone.get();
+            if (!clone) return false;
+            for (std::uint32_t other = 0; other < RE::BIPED_OBJECTS::kTotal; ++other) {
+                if (other == a_bit) continue;
+                if (a_anim->objects[other].partClone.get() == clone) return true;
+                if (a_anim->bufferedObjects[other].partClone.get() == clone) return true;
+            }
+            return false;
+        }
+
         // Reads back what the skinning pass put in a slot, so the log shows whether a
         // piece really landed: addon 0 means no ARMA was resolved for this race/sex,
         // and clone 1 means the geometry exists (partClone is filled in by the engine
@@ -838,12 +856,18 @@ namespace Hooking {
             if (stale.stale != 0) {
                 auto* anim = ModelBiped(actor, actorWeightModel);
                 std::uint32_t detached = 0;
+                std::uint32_t shared = 0;
                 std::uint32_t left = 0;
                 for (std::uint32_t bit = 0; bit < 32; ++bit) {
                     const std::uint32_t flag = 1u << bit;
                     if ((stale.stale & flag) == 0) continue;
                     const bool ours = (stale.previousOwned & flag) != 0 && wornBySlot[bit] == nullptr && (skinMask & flag) == 0;
                     if (!ours || !anim || !anim->objects[bit].partClone) {
+                        left |= flag;
+                        continue;
+                    }
+                    if (CloneSharedWithOtherSlot(anim, bit)) {
+                        ++shared;
                         left |= flag;
                         continue;
                     }
@@ -855,6 +879,9 @@ namespace Hooking {
                 }
                 if (left != 0) {
                     LOG(debug, "Custom: {} slot(s) left the display set (mask 0x{:08X}); left to the engine for {:08X}.", std::popcount(left), left, actor->GetFormID());
+                }
+                if (shared != 0) {
+                    LOG(debug, "Custom: {} slot(s) still share their clone with another slot, so the clone was left to the engine for {:08X}.", shared, actor->GetFormID());
                 }
             }
 
