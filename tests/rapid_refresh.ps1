@@ -173,40 +173,41 @@ if (($patches -split 'SOS::Settings::Get\(\).pureEngineRebuild').Count - 1 -lt 2
     $failures++
 }
 
-# 4d) 1.5.100: the 1.5.99 rounds ruled the rebuilds out (1888 substitutions-free rebuilds at
-# 1 ms average, game alive; the rounds that replace geometry die after 300-686 of them), so the
-# remaining question is who still points at a node a later rebuild freed. The probe holds a
-# reference to every clone the rebuild left in either biped, so the teardown cannot free it:
-# still crashing means the freed node is not a biped part, and not crashing confirms the use
-# after free and moves the work to the holder.
-Assert-Contains $settingsH 'bool keepBipedRefs{ false };' 'the clone-hold probe is off by default'
-Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "KeepBipedRefs", keepBipedRefs)' 'the probe is read from the ini'
-Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "KeepBipedRefs", keepBipedRefs)' 'the probe is written back to the ini'
-Assert-Contains $patchesHpp 'void HoldBipedRefs(RE::Actor* a_actor, unsigned a_seq);' 'the hold probe is declared where the hooks live'
-$hold = Get-Block $patches 'void HoldBipedRefs(RE::Actor* a_actor, unsigned a_seq) {' 'void ForgetActor(RE::FormID a_actor) {'
-Assert-Contains $hold 'if (!SOS::Settings::Get().keepBipedRefs) return;' 'the hold probe does nothing unless asked'
+# 4d) 1.5.100/1.5.101: 1.5.99 ruled the rebuilds themselves out (1888 substitutions-free rebuilds
+# at 1 ms average with the game alive; the rounds that replace geometry die after 300-686 of them).
+# 1.5.100 then held every clone a rebuild left behind, forever: the crash stopped, but the game
+# leaked one model set per rebuild (13 GB, then 14 GB) and a single rebuild stretched from 124 ms
+# to 99 s until the machine froze. So the freed nodes are the biped's clones, and a hold has to be
+# bounded. 1.5.101 keeps only the set the rebuild is about to displace, for [Debug] HoldDisplacedMs,
+# and releases it afterwards - 1024 clones at most.
+Assert-Contains $settingsH 'int holdDisplacedMs{ 0 };' 'the displaced-hold window is off by default'
+Assert-Contains $settingsCpp 'ini.GetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs)' 'the window is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs)' 'the window is written back to the ini'
+Assert-Contains $patchesHpp 'void HoldDisplacedClones(RE::Actor* a_actor, unsigned a_seq);' 'the hold probe is declared where the hooks live'
+$hold = Get-Block $patches 'void HoldDisplacedClones(RE::Actor* a_actor, unsigned a_seq) {' 'void ForgetActor(RE::FormID a_actor) {'
+Assert-Contains $hold 'const int window = std::clamp(SOS::Settings::Get().holdDisplacedMs, 0, 60000);' 'the hold probe only acts inside the configured window'
+Assert-Contains $hold 'now - g_displacedBatches.front().takenMs >= window' 'a batch is released once its window has passed'
 Assert-Contains $hold '&anim->objects[bit].partClone,' 'the display set clones are held'
 Assert-Contains $hold '&anim->bufferedObjects[bit].partClone,' 'the buffered (first person) clones are held too'
-Assert-Contains $hold 'g_heldClones.push_back(*slot);' 'the copy is what keeps the node alive'
-Assert-Contains $hold 'kept {} new clone reference(s)' 'the hold probe is visible in the log'
-$holdCallAt = $features.IndexOf('Hooking::CustomSkinPlayer::HoldBipedRefs(a_actor, static_cast<unsigned>(seq));')
+Assert-Contains $hold 'batch.clones.push_back(*slot);' 'the copy is what keeps the node alive'
+Assert-Contains $hold 'kept {} displaced clone reference(s) for {} ms' 'the hold probe is visible in the log'
+Assert-Contains $patches 'kMaxDisplacedClones = 1024' 'the hold is capped so it cannot become the 1.5.100 leak again'
+Assert-Contains $hold 'released {} displaced clone reference(s) ({} ms window)' 'a release is visible in the log'
+Assert-Absent $patches 'g_heldClones' 'the unbounded hold that froze 1.5.100 is gone'
+$holdCallAt = $features.IndexOf('Hooking::CustomSkinPlayer::HoldDisplacedClones(a_actor, static_cast<unsigned>(seq));')
+$applyAt = $features.IndexOf('::OutfitSystem::refreshArmorFor(a_actor);')
 if ($holdCallAt -lt 0) {
-    Write-Output 'FAIL the rebuild never runs the hold probe'
+    Write-Output 'FAIL the rebuild never takes the displaced set'
     $failures++
-} elseif ($holdCallAt -lt $auditCallAt) {
-    Write-Output 'FAIL the hold probe has to run after the audit'
-    $failures++
-}
-$holdAfterApplyAt = $features.IndexOf('::OutfitSystem::refreshArmorFor(a_actor);')
-if ($holdCallAt -lt $holdAfterApplyAt) {
-    Write-Output 'FAIL the hold probe has to run after the rebuild it is probing'
+} elseif ($applyAt -lt 0 -or $holdCallAt -gt $applyAt) {
+    Write-Output 'FAIL the displaced set has to be taken before the rebuild that loses it'
     $failures++
 }
 
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 100) {
-    Write-Output 'FAIL the version is below 1.5.100'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 101) {
+    Write-Output 'FAIL the version is below 1.5.101'
     $failures++
 }
 

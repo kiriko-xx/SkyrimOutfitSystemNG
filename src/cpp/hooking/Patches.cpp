@@ -1080,35 +1080,73 @@ namespace Hooking {
             }
         }
 
-        // 1.5.100 probe. 1.5.99 settled what the crash is not: the rebuilds themselves
-        // cannot be it (1888 of them in one round averaged 1 ms and the game ran on for
-        // another 80 s), and the rounds that do replace geometry die after 300 to 686 of
-        // them. What is left is a node somebody still points at after a later rebuild
-        // freed it - the crash register holds a tbbmalloc free-list pointer, not a node.
-        //
-        // This probe does not try to find the holder yet. It only asks whether the freed
-        // node is one of the biped's clones: with [Debug] KeepBipedRefs set, the plugin
-        // keeps its own strong reference to every clone a rebuild leaves in either biped
-        // (partClone, and the buffered mirror), so the engine's teardown drops its
-        // reference and the memory stays alive.
-        //   still crashes -> the freed node is not a biped part: look at the skeleton and
-        //                    at the renamed physics copies on the next round;
-        //   stops crashing -> the use after free is one of these clones, and the next step
-        //                    is the holder, not the rebuild.
-        // One clone per slot per rebuild is leaked on purpose; a probe, off in normal use.
+        // 1.5.101 probe. 1.5.100 held every clone a rebuild left behind, forever: the game
+        // never crashed again in 165 rebuilds, but it leaked one model set per rebuild (13 GB,
+        // then 14 GB) and single rebuilds stretched from 124 ms to 16 s, 23 s and 99 s until the
+        // machine froze and had to be rebooted. Two things that settles:
+        //   - the nodes the engine frees at a rebuild ARE the biped's clones (keeping them alive
+        //     is what stopped the crash), and
+        //   - keeping them alive forever is not survivable, so anything that holds them has to
+        //     let go.
+        // This probe holds only the displaced set - the clones the biped still holds just before
+        // the rebuild - and only for a bounded window, then releases them:
+        //   a burst still crashes with the window at 1000 ms -> the reader outlives the window,
+        //     so raise it;
+        //   the burst survives -> the reader only touches the old nodes shortly after the swap,
+        //     and a bounded hold is a fix, not just a probe.
+        // Nothing the engine is still using is held: the set is taken before the rebuild, and the
+        // engine keeps its usual ownership of whatever the pass attaches afterwards.
         namespace {
-            std::vector<RE::NiPointer<RE::NiAVObject>> g_heldClones;
-            std::unordered_set<const void*> g_heldClonePointers;
-            constexpr std::size_t kMaxHeldClones = 20000;
-            bool g_heldCloneCapLogged = false;
+            struct DisplacedBatch {
+                std::int64_t takenMs = 0;
+                std::vector<RE::NiPointer<RE::NiAVObject>> clones;
+            };
+
+            // Oldest first; only the game thread touches these.
+            std::vector<DisplacedBatch> g_displacedBatches;
+            std::size_t g_displacedTotal = 0;
+            // A window that misbehaves must not turn into the 1.5.100 leak again.
+            constexpr std::size_t kMaxDisplacedClones = 1024;
+            bool g_displacedCapLogged = false;
+
+            std::int64_t BipedHoldNowMs() {
+                return std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch())
+                    .count();
+            }
+
+            void DropOldestDisplacedBatch() {
+                if (g_displacedBatches.empty()) return;
+                g_displacedTotal -= g_displacedBatches.front().clones.size();
+                g_displacedBatches.erase(g_displacedBatches.begin());
+            }
         }
 
-        void HoldBipedRefs(RE::Actor* a_actor, unsigned a_seq) {
+        void HoldDisplacedClones(RE::Actor* a_actor, unsigned a_seq) {
             if (!a_actor) return;
-            if (!SOS::Settings::Get().keepBipedRefs) return;
-            const auto actor = a_actor->GetFormID();
-            std::size_t added = 0;
-            std::size_t filled = 0;
+            const int window = std::clamp(SOS::Settings::Get().holdDisplacedMs, 0, 60000);
+            if (window <= 0 && g_displacedBatches.empty()) return;
+            // Release first, so everything the log line reports is what is still held.
+            std::size_t released = 0;
+            if (window <= 0) {
+                while (!g_displacedBatches.empty()) {
+                    released += g_displacedBatches.front().clones.size();
+                    DropOldestDisplacedBatch();
+                }
+            } else {
+                const auto now = BipedHoldNowMs();
+                while (!g_displacedBatches.empty() && now - g_displacedBatches.front().takenMs >= window) {
+                    released += g_displacedBatches.front().clones.size();
+                    DropOldestDisplacedBatch();
+                }
+            }
+            if (released) {
+                LOG(debug, "Hold: released {} displaced clone reference(s) ({} ms window); {} still held in {} batch(es).", released, window, g_displacedTotal, g_displacedBatches.size());
+            }
+            if (window <= 0) return;
+            DisplacedBatch batch;
+            batch.takenMs = BipedHoldNowMs();
+            std::unordered_set<const void*> seen;
             for (const bool firstPerson : { false, true }) {
                 auto* anim = a_actor->GetBiped(firstPerson).get();
                 if (!anim) continue;
@@ -1119,25 +1157,25 @@ namespace Hooking {
                     };
                     for (const auto* slot : slots) {
                         if (!*slot) continue;
-                        ++filled;
-                        const void* key = slot->get();
-                        if (!g_heldClonePointers.insert(key).second) continue;
-                        if (g_heldClones.size() >= kMaxHeldClones) {
-                            g_heldClonePointers.erase(key);
-                            if (!g_heldCloneCapLogged) {
-                                g_heldCloneCapLogged = true;
-                                LOG(warn, "Hold: the reference cap ({} clones) is reached; further clones are left to the engine.", kMaxHeldClones);
-                            }
-                            continue;
-                        }
-                        // The copy is the point of the probe: it is a NiPointer, so this is
-                        // one more reference on the node and the teardown cannot free it.
-                        g_heldClones.push_back(*slot);
-                        ++added;
+                        if (!seen.insert(slot->get()).second) continue;
+                        // The copy is the point of the probe: it is a NiPointer, so the node
+                        // survives the teardown that is about to run and cannot be recycled
+                        // under a reader that still points at it.
+                        batch.clones.push_back(*slot);
                     }
                 }
             }
-            LOG(debug, "Hold: rebuild #{} {:08X} kept {} new clone reference(s), {} clone(s) read, {} held in total.", a_seq, actor, added, filled, g_heldClones.size());
+            while (!g_displacedBatches.empty() && g_displacedTotal + batch.clones.size() > kMaxDisplacedClones) {
+                if (!g_displacedCapLogged) {
+                    g_displacedCapLogged = true;
+                    LOG(warn, "Hold: the reference cap ({} clones) is reached; the oldest batch is released early.", kMaxDisplacedClones);
+                }
+                DropOldestDisplacedBatch();
+            }
+            g_displacedTotal += batch.clones.size();
+            const auto kept = batch.clones.size();
+            g_displacedBatches.push_back(std::move(batch));
+            LOG(debug, "Hold: rebuild #{} {:08X} kept {} displaced clone reference(s) for {} ms; {} held in {} batch(es).", a_seq, a_actor->GetFormID(), kept, window, g_displacedTotal, g_displacedBatches.size());
         }
 
         void ForgetActor(RE::FormID a_actor) {

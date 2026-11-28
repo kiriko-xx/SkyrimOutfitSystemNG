@@ -191,6 +191,11 @@ namespace SOS::Features
 		g_rebuildStartMs.store(startedMs, std::memory_order_relaxed);
 		SKSE::log::debug("Custom: engine rebuild #{} starting for {:08X} ({} ms after the previous one finished).",
 			seq, a_actor->GetFormID(), previousEndMs ? startedMs - previousEndMs : 0);
+		// 1.5.101: with [Debug] HoldDisplacedMs set, hold the clones the biped is
+		// about to lose for that many ms, so a reader still pointing at them does
+		// not read freed memory (see HoldDisplacedClones). Has to run BEFORE the
+		// rebuild, which is the only moment the displaced set is still readable.
+		Hooking::CustomSkinPlayer::HoldDisplacedClones(a_actor, static_cast<unsigned>(seq));
 		// Keep one refresh path for the whole plugin: refreshArmorFor also runs
 		// the per-mod follow ups (Procedural Armor Damage diagnostics and the
 		// Faster HDT-SMP reset), which the menu and the quick picker used to
@@ -199,9 +204,6 @@ namespace SOS::Features
 		// 1.5.98: read the biped back while it is still hot, so the log says what the
 		// rebuild left behind (see AuditBipeds in Patches.hpp). Read-only.
 		Hooking::CustomSkinPlayer::AuditBipeds(a_actor, static_cast<unsigned>(seq));
-		// 1.5.100: with [Debug] KeepBipedRefs set, hold a reference to every clone this
-		// rebuild left behind so the next teardown cannot free it (see HoldBipedRefs).
-		Hooking::CustomSkinPlayer::HoldBipedRefs(a_actor, static_cast<unsigned>(seq));
 		const auto endedMs = NowMs();
 		g_rebuildEndMs.store(endedMs, std::memory_order_relaxed);
 		SKSE::log::debug("Custom: engine rebuild #{} finished for {:08X} after {} ms.", seq, a_actor->GetFormID(), endedMs - startedMs);

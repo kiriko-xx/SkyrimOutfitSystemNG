@@ -84,17 +84,15 @@ namespace SOS
 		// this plugin attaches" as the source of the crash. Off in normal use.
 		bool pureEngineRebuild{ false };
 
-		// [Debug] - 1.5.100 probe. The 1.5.99 rounds ruled the rebuilds themselves
-		// out: 1888 of them with nothing substituted averaged 1 ms and the game
-		// kept running, while the rounds that do replace geometry die after 300 to
-		// 686 of them. So the damage is a node that somebody still points at after
-		// a later rebuild freed it. With this set, every rebuild leaves the plugin
-		// holding a strong reference to each clone in both bipeds, so the engine's
-		// teardown cannot give that memory back to the allocator. Still crashing
-		// means the freed node is not a biped part; not crashing confirms the use
-		// after free and moves the work to finding the holder. Leaks one clone per
-		// slot per rebuild - a probe, off in normal use.
-		bool keepBipedRefs{ false };
+		// [Debug] - 1.5.101 probe. 1.5.100 held every clone a rebuild left behind,
+		// forever: the crash stopped for 165 rebuilds, but the game leaked one model
+		// set per rebuild (13 GB, then 14 GB) and a single rebuild stretched from
+		// 124 ms to 99 s until the machine froze. So the freed nodes are indeed the
+		// biped's clones, and holding them has to end somewhere. This window keeps
+		// only the set the rebuild is about to displace, and releases it afterwards
+		// (1024 clones at most). Raise it while a burst still crashes, lower it
+		// while the rebuild times grow. 0 = no holding at all.
+		int holdDisplacedMs{ 0 };
 
 		// [Compatibility] - targeted integrations with mods that ask the game what
 		// the player is wearing. The generic Papyrus "perception" hooks were
