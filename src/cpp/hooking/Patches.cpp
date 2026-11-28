@@ -449,6 +449,45 @@ namespace Hooking {
             LOG(debug, "Custom: {:08X} slot {:02} item {:08X} addon {:08X} part {} clone {}", a_armor->GetFormID(), a_bit, slot.item ? slot.item->GetFormID() : 0, slot.addon ? slot.addon->GetFormID() : 0, slot.part ? 1 : 0, slot.partClone ? 1 : 0);
         }
 
+        // 1.5.106 probe. 1.5.105 measured the process memory across 824 real swaps and
+        // found no monotonic growth (private bytes wandered 21.0-25.6 GB and 194 of the
+        // 824 rebuilds gave memory back), so a leak is not what kills the engine here.
+        // What the two harmless runs have in common is that they never call
+        // ApplyArmorAddon from inside the worn pass; only the real illusion run does, and
+        // it replaces whichever part the engine already built for that slot. This probe
+        // records, per piece, whether the slot was already occupied when the illusion
+        // took it over - i.e. whether the engine's freshly built geometry is being torn
+        // out in the middle of its own pass.
+        std::atomic<unsigned long long> g_probeBuiltSlots{ 0 };
+        std::atomic<unsigned long long> g_probeEmptySlots{ 0 };
+        std::atomic<unsigned long long> g_probeEvents{ 0 };
+
+        void ProbePreoccupancy(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor, const std::array<const RE::TESForm*, 32>& a_wornBySlot) {
+            auto* anim = ModelBiped(a_actor, a_model);
+            if (!anim || !a_armor) return;
+            const auto mask = a_armor->GetSlotMask().underlying();
+            std::uint32_t built = 0;
+            std::uint32_t worn = 0;
+            std::uint32_t empty = 0;
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                if ((mask & (1u << bit)) == 0) continue;
+                const auto& slot = anim->objects[bit];
+                if (slot.part || slot.partClone) {
+                    ++built;
+                    if (a_wornBySlot[bit] && slot.item == a_wornBySlot[bit]) ++worn;
+                } else {
+                    ++empty;
+                }
+            }
+            g_probeBuiltSlots += built;
+            g_probeEmptySlots += empty;
+            LOG(debug, "Probe: {:08X} replaces {} slot(s) the engine had already built ({} still holding the worn item) and {} empty slot(s) for {:08X}.", a_armor->GetFormID(), built, worn, empty, a_actor->GetFormID());
+            const auto events = ++g_probeEvents;
+            if (events % 500 == 0) {
+                LOG(debug, "Probe: {} piece(s) replaced so far; {} slot(s) were already built by the engine, {} were empty.", events, g_probeBuiltSlots.load(), g_probeEmptySlots.load());
+            }
+        }
+
         // A refused ApplyArmorAddon leaves the slot empty - the actor renders nude in
         // that slot while the real armour stays hidden. That is the one failure mode
         // that must never pass silently, so it is logged (throttled: the skinning pass
@@ -911,6 +950,7 @@ namespace Hooking {
                 // piece whose armatures cover fewer slots than the ARMO advertises - which
                 // is most head pieces. What landed in the biped is read back instead.
                 HoldReplacedClones(actor, armor);
+                ProbePreoccupancy(actor, actorWeightModel, armor, wornBySlot);
                 RE::TESObjectARMOAugments::ApplyArmorAddon(armor, race, actorWeightModel, isFemale);
                 auto* anim = ModelBiped(actor, actorWeightModel);
                 const auto mask = armor->GetSlotMask().underlying();

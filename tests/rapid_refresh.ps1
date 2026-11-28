@@ -291,10 +291,30 @@ if ($memoryAt -lt 0) {
     $failures++
 }
 
+# 4i) 1.5.106: 1.5.105 showed the process memory wanders (21.0-25.6 GB, 194 of 824 rebuilds gave
+# memory back), so a leak is not what breaks the engine. The harmless runs (1888 pure rebuilds,
+# 2035 empty outfits) never call ApplyArmorAddon from inside the worn pass; the crashing ones do,
+# and they tear out the part the engine had just built for that slot. This probe records, per piece,
+# whether the slot was already occupied when the illusion took it over.
+$patches = Read-RepoFile 'src/cpp/hooking/Patches.cpp'
+Assert-Contains $patches 'void ProbePreoccupancy(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor, const std::array<const RE::TESForm*, 32>& a_wornBySlot)' 'the slot is inspected before the illusion takes it over'
+Assert-Contains $patches 'g_probeBuiltSlots += built;' 'the probe counts what the engine already built'
+Assert-Contains $patches 'replaces {} slot(s) the engine had already built' 'the probe reports whether the engine owned the slot'
+Assert-Contains $patches 'piece(s) replaced so far; {} slot(s) were already built by the engine' 'the probe totals the run'
+$probeAt = $patches.IndexOf('ProbePreoccupancy(actor, actorWeightModel, armor, wornBySlot);')
+$applyAt = $patches.IndexOf('RE::TESObjectARMOAugments::ApplyArmorAddon(armor, race, actorWeightModel, isFemale);')
+if ($probeAt -lt 0) {
+    Write-Output 'FAIL the illusion is attached without looking at the slot first'
+    $failures++
+} elseif ($applyAt -lt 0 -or $probeAt -gt $applyAt) {
+    Write-Output 'FAIL the slot has to be read before ApplyArmorAddon replaces it'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 105) {
-    Write-Output 'FAIL the version is below 1.5.105'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 106) {
+    Write-Output 'FAIL the version is below 1.5.106'
     $failures++
 }
 
