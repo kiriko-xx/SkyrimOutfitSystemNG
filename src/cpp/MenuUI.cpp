@@ -2547,19 +2547,53 @@ namespace SOS::Menu
 				IG::TextWrapped("%s", g_goldenStatus.c_str());
 			}
 		}
-		void RenderQuickPickerThunk() { UpdateTextInputState(); FlushSettingsIfDue(); RenderQuickPicker(); }
+		// 1.5.97: every window body is drawn from inside the framework's render
+		// hook, so the whole body is marked. A biped rebuild asked for from here is
+		// only recorded and runs after the frame (see Features::RefreshActor).
+		void RenderQuickPickerThunk()
+		{
+			const Features::ScopedFrameCallback frameCallback;
+			UpdateTextInputState();
+			FlushSettingsIfDue();
+			RenderQuickPicker();
+		}
 // Same body, but flagged as "already inside the menu window".
 void RenderQuickPickerSectionThunk()
 {
+	const Features::ScopedFrameCallback frameCallback;
 	UpdateTextInputState();
 	g_renderingSection = true;
 	RenderQuickPicker();
 	g_renderingSection = false;
 }
-		void RenderOutfitsThunk() { UpdateTextInputState(); FlushSettingsIfDue(); RenderOutfits(); }
-		void RenderActorsThunk() { UpdateTextInputState(); FlushSettingsIfDue(); RenderActors(); }
-		void RenderSettingsThunk() { UpdateTextInputState(); FlushSettingsIfDue(); RenderSettings(); }
-		void RenderGoldenThunk() { UpdateTextInputState(); FlushSettingsIfDue(); RenderGolden(); }
+		void RenderOutfitsThunk()
+		{
+			const Features::ScopedFrameCallback frameCallback;
+			UpdateTextInputState();
+			FlushSettingsIfDue();
+			RenderOutfits();
+		}
+		void RenderActorsThunk()
+		{
+			const Features::ScopedFrameCallback frameCallback;
+			UpdateTextInputState();
+			FlushSettingsIfDue();
+			RenderActors();
+		}
+		void RenderSettingsThunk()
+		{
+			const Features::ScopedFrameCallback frameCallback;
+			UpdateTextInputState();
+			FlushSettingsIfDue();
+			RenderSettings();
+		}
+		void RenderGoldenThunk()
+		{
+			const Features::ScopedFrameCallback frameCallback;
+			UpdateTextInputState();
+			FlushSettingsIfDue();
+			RenderGolden();
+		}
 	}
 
 	bool Register()

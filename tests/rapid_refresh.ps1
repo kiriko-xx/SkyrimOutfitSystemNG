@@ -93,23 +93,36 @@ if ($guardAt -lt 0 -or $releaseAt -lt 0 -or $guardAt -gt $releaseAt) {
     $failures++
 }
 
-# 4) 1.5.96: an engine rebuild never runs off the game thread
-# The menu windows are drawn on the render thread (that is the frame the crash stacks show),
-# so a rebuild asked for there is handed to the main thread task queue instead of running in
-# place. Both halves are checked: the gate in RefreshActor and the pump for a rate limited wish.
-$refresh = Get-Block $features 'void RefreshActor(RE::Actor* a_actor)' 'namespace'
+# 4) 1.5.96/1.5.97: an engine rebuild never runs off the game thread, and never from inside the
+# menu framework's render callback. 1.5.96 only checked the thread, and the 1.5.96 test crashed
+# anyway: the framework draws our windows from its render hook, still on the game thread, so the
+# thread gate never fired (0 occurrences of its log line in the test log). 1.5.97 marks every
+# window body instead, and a rebuild asked for from inside a mark only records a wish that the
+# game-thread pump performs after the frame.
+$refresh = Get-Block $features 'void RefreshActor(RE::Actor* a_actor)' 'if (g_inRefresh) {'
 Assert-Contains $features 'bool IsGameThread()' 'the rebuild can tell which thread it is on'
 Assert-Contains $refresh 'if (!IsGameThread()) {' 'the rebuild refuses to run off the game thread'
 Assert-Contains $refresh 'RunOnGameThread([id]() {' 'such a rebuild is handed to the main thread'
+Assert-Contains $refresh 'if (InFrameCallback()) {' 'the rebuild refuses to run inside a menu render callback'
+Assert-Contains $refresh 'RecordPendingRefresh(id);' 'a rebuild asked for inside a callback becomes a wish'
+Assert-Contains $features 'thread_local int g_frameCallbackDepth{ 0 };' 'the callback marker is per thread'
+Assert-Contains $features 'bool InFrameCallback()' 'there is one query for the marker'
+Assert-Contains $features 'void RecordPendingRefresh(std::uint32_t a_id)' 'the wish is recorded in one place'
 Assert-Contains $features 'void PumpPendingRefresh()' 'a deferred wish has a main thread pump'
 $flush = Get-Block $features 'void FlushDeferredRefresh()' 'std::vector<std::string> OutfitNames'
-Assert-Contains $flush 'PumpPendingRefresh();' 'the flush only arms the task when it is called off the game thread'
+Assert-Contains $flush 'if (InFrameCallback()) {' 'the flush refuses to rebuild inside a callback too'
+Assert-Contains $flush 'PumpPendingRefresh();' 'the flush only arms the task when it cannot run in place'
 Assert-Contains $features 'g_pumpQueued.exchange(true' 'at most one pump task is in flight'
+$markers = ([regex]::Matches($menu, 'const Features::ScopedFrameCallback frameCallback;')).Count
+if ($markers -lt 6) {
+    Write-Output "FAIL every menu window body is marked as a render callback (found $markers of 6)"
+    $failures++
+}
 
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 96) {
-    Write-Output 'FAIL the version is below 1.5.96'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 97) {
+    Write-Output 'FAIL the version is below 1.5.97'
     $failures++
 }
 

@@ -13,11 +13,28 @@ namespace SOS::Features
 {
 	// Re-runs the equipment update for one actor so that a changed outfit becomes
 	// visible immediately (same two calls the Papyrus RefreshArmorFor uses).
-	// 1.5.96: always executed on the game thread. A call from anywhere else (the
-	// menu windows run on the render thread) is handed to the main-thread task
-	// queue instead, because rebuilding the biped while the renderer walks the
-	// same nodes is what the burst crashes were.
+	// 1.5.96: always executed on the game thread. A call from anywhere else is
+	// handed to the main-thread task queue instead.
+	// 1.5.97: and never from inside a menu render callback. The framework draws
+	// our windows from its own render hook, which runs in the middle of the
+	// frame's rendering, still on the game thread - so a thread check alone does
+	// not move the rebuild out of the frame. A rebuild asked for from inside a
+	// callback only records a wish that the game-thread pump performs at the
+	// next frame boundary.
 	void RefreshActor(RE::Actor* a_actor);
+
+	// Marks the caller as running inside the menu framework's render callback.
+	// Everything a window body does is inside this mark; nestable, per thread.
+	class ScopedFrameCallback
+	{
+	public:
+		ScopedFrameCallback();
+		~ScopedFrameCallback();
+		ScopedFrameCallback(const ScopedFrameCallback&) = delete;
+		ScopedFrameCallback& operator=(const ScopedFrameCallback&) = delete;
+	};
+
+	bool InFrameCallback();
 
 	// Same refresh, rate limited: when outfits are assigned in quick succession
 	// the engine rebuild is coalesced into one update per gap instead of one per

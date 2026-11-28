@@ -100,6 +100,33 @@ namespace SOS::Features
 			}
 			tasks->AddTask(std::move(a_work));
 		}
+
+		// 1.5.97: how deep this thread currently is inside the menu framework's
+		// render callback. The framework calls our window bodies from its render
+		// hook, so a thread check cannot tell "inside the frame" from "at a frame
+		// boundary" - both are the game thread. This counter can.
+		thread_local int g_frameCallbackDepth{ 0 };
+
+		// Defined further down; a rebuild asked for from inside a render callback
+		// records a wish instead of running (RecordPendingRefresh), and the pump
+		// performs it on the game thread once the frame is over.
+		void RecordPendingRefresh(std::uint32_t a_id);
+		void PumpPendingRefresh();
+	}
+
+	ScopedFrameCallback::ScopedFrameCallback()
+	{
+		++g_frameCallbackDepth;
+	}
+
+	ScopedFrameCallback::~ScopedFrameCallback()
+	{
+		--g_frameCallbackDepth;
+	}
+
+	bool InFrameCallback()
+	{
+		return g_frameCallbackDepth > 0;
 	}
 
 	void RefreshActor(RE::Actor* a_actor)
@@ -117,6 +144,21 @@ namespace SOS::Features
 					RefreshActor(actor);
 				}
 			});
+			return;
+		}
+		if (InFrameCallback()) {
+			// 1.5.97: the menu framework draws our windows from inside its render
+			// hook, which is the middle of the frame - on the game thread, which is
+			// why 1.5.96's thread gate never fired. Rebuilding the biped there hands
+			// geometry to the engine's pending-release queue while the same frame is
+			// still rendering and releasing, which is the double release the crash
+			// logs show (SkyrimSE+150A3B7 draining that queue, +1509046 culling a
+			// node it freed). The last press wins and the pump rebuilds once, after
+			// the frame, so a burst of presses still costs one rebuild.
+			const auto id = a_actor->GetFormID();
+			SKSE::log::debug("Custom: engine rebuild for {:08X} was asked for inside a menu render callback; deferred to the frame boundary.", id);
+			RecordPendingRefresh(id);
+			PumpPendingRefresh();
 			return;
 		}
 		if (g_inRefresh) {
@@ -146,8 +188,8 @@ namespace SOS::Features
 		const auto startedMs = NowMs();
 		const auto previousEndMs = g_rebuildEndMs.load(std::memory_order_relaxed);
 		g_rebuildStartMs.store(startedMs, std::memory_order_relaxed);
-		SKSE::log::debug("Custom: engine rebuild #{:08X} starting ({} ms after the previous one finished).",
-			a_actor->GetFormID(), seq, previousEndMs ? startedMs - previousEndMs : 0);
+		SKSE::log::debug("Custom: engine rebuild #{} starting for {:08X} ({} ms after the previous one finished).",
+			seq, a_actor->GetFormID(), previousEndMs ? startedMs - previousEndMs : 0);
 		// Keep one refresh path for the whole plugin: refreshArmorFor also runs
 		// the per-mod follow ups (Procedural Armor Damage diagnostics and the
 		// Faster HDT-SMP reset), which the menu and the quick picker used to
@@ -191,6 +233,18 @@ namespace SOS::Features
 			return g_refreshPendingActor != 0;
 		}
 
+		// 1.5.97: the wish recorded when a rebuild is asked for on the game thread
+		// but inside a menu render callback. It replaces an older wish (the last
+		// press wins) and is due at once - what it waits for is the frame boundary,
+		// not a gap, so the pump below performs it at the next task.
+		void RecordPendingRefresh(std::uint32_t a_id)
+		{
+			std::lock_guard lock(g_refreshMutex);
+			g_refreshPendingActor = a_id;
+			g_refreshDue = std::chrono::steady_clock::now();
+			++g_refreshCoalesced;
+		}
+
 		// 1.5.96: a wish recorded by RequestRefresh is performed here, on the game thread,
 		// once the gap has passed. The task re-arms itself while a wish is still waiting,
 		// which is what the old call from the window body used to do - except that one
@@ -208,7 +262,9 @@ namespace SOS::Features
 			}
 			tasks->AddTask([]() {
 				g_pumpQueued.store(false, std::memory_order_release);
-				if (!IsGameThread()) {
+				if (!IsGameThread() || InFrameCallback()) {
+					// 1.5.97: the wish stays; the per-frame poll flushes it from a
+					// task that is not inside the menu's render callback.
 					return;
 				}
 				if (GameState::IsLoading()) {
@@ -258,8 +314,14 @@ namespace SOS::Features
 	void FlushDeferredRefresh()
 	{
 		if (!IsGameThread()) {
-			// 1.5.96: the window bodies run on the render thread; they can only arm the
-			// task that performs the rebuild on the game thread.
+			// 1.5.96: a call from another thread can only arm the task that performs
+			// the rebuild on the game thread.
+			PumpPendingRefresh();
+			return;
+		}
+		if (InFrameCallback()) {
+			// 1.5.97: called from a window body, i.e. inside the framework's render
+			// hook. The rebuild belongs after the frame, so only the task is armed.
 			PumpPendingRefresh();
 			return;
 		}
