@@ -119,10 +119,34 @@ if ($markers -lt 6) {
     $failures++
 }
 
+# 4b) 1.5.98: three test rounds (1.5.96 thread gate, 1.5.97 frame boundary, 1.5.97 with SMP off)
+# all still die, and the SMP-off round dies in the allocator - an illegal free inside the engine's
+# own geometry teardown. So the question is no longer who rebuilt the biped but who owns the clones
+# that teardown walks over, and 1.5.98 answers it by reading the biped back instead of guessing:
+#  - every clone reachable from more than one place (another slot, or the buffered mirror), which
+#    is why 1.5.93 refuses to release such a clone;
+#  - how many clones are still the very pointers the previous rebuild left behind. A clone that
+#    survives a rebuild was never released, so the teardown that finally touches it is freeing a
+#    node it does not own - the shape of the SMP-off crash.
+$patchesHpp = Read-RepoFile 'src/cpp/include/hooking/Patches.hpp'
+Assert-Contains $patchesHpp 'void AuditBipeds(RE::Actor* a_actor, unsigned a_seq);' 'the audit is declared where the hooks live'
+$audit = Get-Block $patches 'void AuditBipeds(RE::Actor* a_actor, unsigned a_seq) {' 'void ForgetActor(RE::FormID a_actor) {'
+Assert-Contains $patches 'BipedSnapshot g_lastBipedSnapshot[2];' 'the audit keeps the previous rebuild to compare against'
+Assert-Contains $audit 'still the previous pointer' 'the audit reports clones the rebuild did not replace'
+Assert-Contains $audit 'is reachable from {} place(s): {}.' 'the audit names every clone reachable from several slots'
+Assert-Contains $audit 'previous = now;' 'the audit remembers this rebuild for the next one'
+Assert-Contains $features 'Hooking::CustomSkinPlayer::AuditBipeds(a_actor, static_cast<unsigned>(seq));' 'the rebuild runs the audit'
+$auditCallAt = $features.IndexOf('Hooking::CustomSkinPlayer::AuditBipeds(a_actor, static_cast<unsigned>(seq));')
+$auditAppliesAt = $features.IndexOf('::OutfitSystem::refreshArmorFor(a_actor);')
+if ($auditCallAt -lt 0 -or $auditAppliesAt -lt 0 -or $auditCallAt -lt $auditAppliesAt) {
+    Write-Output 'FAIL the audit has to read the biped after the engine rebuilt it, not before'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 97) {
-    Write-Output 'FAIL the version is below 1.5.97'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 98) {
+    Write-Output 'FAIL the version is below 1.5.98'
     $failures++
 }
 

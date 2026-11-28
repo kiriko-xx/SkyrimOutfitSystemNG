@@ -16,6 +16,7 @@
 #include "MenuUI.h"
 #include "MorphRefresh.h"
 #include "bindings.h"
+#include "hooking/Patches.hpp"
 #include "core/OutfitService.h"
 #include "core/Settings.h"
 #include "RE/REAugments.h"
@@ -195,6 +196,9 @@ namespace SOS::Features
 		// Faster HDT-SMP reset), which the menu and the quick picker used to
 		// miss when they only poked the AI process directly.
 		::OutfitSystem::refreshArmorFor(a_actor);
+		// 1.5.98: read the biped back while it is still hot, so the log says what the
+		// rebuild left behind (see AuditBipeds in Patches.hpp). Read-only.
+		Hooking::CustomSkinPlayer::AuditBipeds(a_actor, static_cast<unsigned>(seq));
 		const auto endedMs = NowMs();
 		g_rebuildEndMs.store(endedMs, std::memory_order_relaxed);
 		SKSE::log::debug("Custom: engine rebuild #{} finished for {:08X} after {} ms.", seq, a_actor->GetFormID(), endedMs - startedMs);

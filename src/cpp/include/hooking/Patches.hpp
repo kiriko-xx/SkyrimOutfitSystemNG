@@ -84,6 +84,14 @@ namespace Hooking {
         // the third person biped: the illusion was thrown away without a skinning pass
         // this plugin could attach from. Main thread only; 0 when nothing is missing.
         std::uint32_t IllusionMissingSlots(RE::Actor* a_actor);
+
+        // 1.5.98 probe, main thread only, called right after an engine rebuild. Reads
+        // back both bipeds and logs, per rebuild: how many clones the display set holds,
+        // how many of them are the same pointers the previous rebuild left behind, and
+        // every clone that is reachable from more than one slot. Nothing is changed -
+        // the lines only exist to say who owns the clones the engine's teardown walks
+        // over. Grep the log for "Audit:".
+        void AuditBipeds(RE::Actor* a_actor, unsigned a_seq);
     }
 
     namespace FixEquipConflictCheck {

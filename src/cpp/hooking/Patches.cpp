@@ -11,6 +11,7 @@
 #include <bit>
 #include <chrono>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -990,6 +991,80 @@ namespace Hooking {
                 if ((mask & (1u << bit)) != 0 && !anim->objects[bit].partClone) missing |= (1u << bit);
             }
             return missing;
+        }
+
+        // 1.5.98 probe. The crash is an illegal free inside the engine's own geometry
+        // teardown, so the open question is no longer who rebuilt the biped but who owns
+        // the clones the teardown walks over. Two facts nothing in the log shows today:
+        //
+        //  (a) a clone pointer that is reachable from more than one place (another slot,
+        //      or the buffered mirror of this one). Releasing such a clone from one place
+        //      leaves the others - and any list the renderer kept - pointing at freed
+        //      memory. 1.5.93 already refuses to release it for exactly this reason, so
+        //      the probe also says whether the sharing is a rare accident or the norm.
+        //  (b) a clone that is still the same pointer the previous rebuild left behind.
+        //      The teardown never replaced it, so nobody released it, and the first
+        //      teardown that does look at it frees a node it does not own - which is the
+        //      shape of the crash in the SMP-off log (aligned free of a pointer that is
+        //      not in the pool).
+        //
+        // Only the two bipeds the actor reports are read, every line starts with "Audit:"
+        // so the probe can be grepped out, and nothing here changes game state.
+        namespace {
+            struct BipedSnapshot {
+                bool valid = false;
+                const void* objects[32]{};
+                const void* buffered[32]{};
+            };
+
+            // [0] third person, [1] first person. Main thread only, like the callers.
+            BipedSnapshot g_lastBipedSnapshot[2];
+        }
+
+        void AuditBipeds(RE::Actor* a_actor, unsigned a_seq) {
+            if (!a_actor) return;
+            const auto actor = a_actor->GetFormID();
+            for (const bool firstPerson : { false, true }) {
+                auto* anim = a_actor->GetBiped(firstPerson).get();
+                if (!anim) continue;
+                auto& previous = g_lastBipedSnapshot[firstPerson ? 1 : 0];
+                BipedSnapshot now;
+                now.valid = true;
+                std::uint32_t filled = 0;
+                std::uint32_t kept = 0;
+                std::uint32_t released = 0;
+                // Clone pointer -> the places it is reachable from, "3p:07" / "1p:07".
+                std::unordered_map<const void*, std::vector<std::uint32_t>> places;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    now.objects[bit] = anim->objects[bit].partClone.get();
+                    now.buffered[bit] = anim->bufferedObjects[bit].partClone.get();
+                    if (now.objects[bit]) {
+                        ++filled;
+                        places[now.objects[bit]].push_back(bit);
+                    }
+                    if (now.buffered[bit]) places[now.buffered[bit]].push_back(100 + bit);
+                    if (!previous.valid) continue;
+                    if (now.objects[bit] && now.objects[bit] == previous.objects[bit]) {
+                        ++kept;
+                    } else if (!now.objects[bit] && previous.objects[bit]) {
+                        ++released;
+                    }
+                }
+                LOG(debug, "Audit: rebuild #{} {:08X} {} biped: {} clone(s) in the display set, {} still the previous pointer, {} gone since the previous rebuild.", a_seq, actor, firstPerson ? "first person" : "third person", filled, kept, released);
+                for (const auto& [clone, slots] : places) {
+                    if (slots.size() < 2) continue;
+                    std::string where;
+                    for (const auto slot : slots) {
+                        if (!where.empty()) where += ' ';
+                        where += (slot >= 100) ? "1p:" : "3p:";
+                        const auto bit = (slot >= 100) ? slot - 100 : slot;
+                        if (bit < 10) where += '0';
+                        where += std::to_string(bit);
+                    }
+                    LOG(debug, "Audit: rebuild #{} {:08X} {} biped: clone 0x{:X} is reachable from {} place(s): {}.", a_seq, actor, firstPerson ? "first person" : "third person", reinterpret_cast<std::uintptr_t>(clone), slots.size(), where);
+                }
+                previous = now;
+            }
         }
 
         void ForgetActor(RE::FormID a_actor) {
