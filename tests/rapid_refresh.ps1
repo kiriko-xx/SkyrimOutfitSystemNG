@@ -343,7 +343,7 @@ if ($ownerBeforeAt -lt 0) {
 # that ever stopped the crash. This holds that set for a bounded number of rebuilds.
 $patchesHeader = Read-RepoFile 'src/cpp/include/hooking/Patches.hpp'
 Assert-Contains $patchesHeader 'void HoldRebuildClones(RE::Actor* a_actor, unsigned a_seq);' 'the bounded hold is declared'
-Assert-Contains $settings 'int holdRebuildRounds{ 64 };' 'the bounded hold has a round budget'
+Assert-Contains $settings 'int holdRebuildRounds{ 0 };' 'the bounded hold is off by default (1.5.109 closed that axis)'
 Assert-Contains $settingsCpp 'ini.GetLongValue("Debug", "HoldRebuildRounds", holdRebuildRounds)' 'the budget is read from [Debug] HoldRebuildRounds'
 Assert-Contains $settingsCpp 'ini.SetLongValue("Debug", "HoldRebuildRounds", holdRebuildRounds)' 'the budget is written back to the ini'
 Assert-Contains $patches 'void HoldRebuildClones(RE::Actor* a_actor, unsigned a_seq)' 'the bounded hold is defined'
@@ -363,10 +363,35 @@ if ($holdCallAt -lt 0) {
     $failures++
 }
 
+# 4l) 1.5.109: holding the clones cannot be paid for (35 MB each, 8 per rebuild) and the
+# readers outlive every window, so the previous generation is unlinked from its parent node
+# before the rebuild instead, with the reference count printed. The counts in that line are
+# the measurement of who still points at the old geometry.
+Assert-Contains $patchesHeader 'void DetachBipedClonesBeforeRebuild(RE::Actor* a_actor, unsigned a_seq);' 'the detach is declared'
+Assert-Contains $settings 'bool detachBeforeRebuild{ true };' 'the detach runs by default, it is not a probe switch'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild)' 'the detach is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild)' 'the detach is written back to the ini'
+$detach = Get-Block $patches 'void DetachBipedClonesBeforeRebuild(RE::Actor* a_actor, unsigned a_seq) {' 'void ForgetActor(RE::FormID a_actor) {'
+Assert-Contains $detach 'if (!SOS::Settings::Get().detachBeforeRebuild) return;' 'the detach obeys its switch'
+Assert-Contains $detach 'if (!a_actor->Is3DLoaded() || !a_actor->GetActorRuntimeData().currentProcess) return;' 'nothing is unlinked when no rebuild follows'
+Assert-Contains $detach 'auto* parent = clone->parent;' 'the parent node is what gets asked'
+Assert-Contains $detach 'parent->DetachChild(clone);' 'the clone is unlinked from its parent'
+Assert-Contains $detach 'still hangs under a node (ref {})' 'the reference count is printed before the unlink'
+Assert-Contains $detach 'had {} clone(s), {} still hung under a node, {} unlinked' 'every rebuild reports what it found'
+$detachCallAt = $features.IndexOf('DetachBipedClonesBeforeRebuild(a_actor, static_cast<unsigned>(seq));')
+$rebuildAt = $features.IndexOf('::OutfitSystem::refreshArmorFor(a_actor);')
+if ($detachCallAt -lt 0) {
+    Write-Output 'FAIL the rebuild never unlinks the previous generation'
+    $failures++
+} elseif ($rebuildAt -lt 0 -or $detachCallAt -gt $rebuildAt) {
+    Write-Output 'FAIL the unlink has to happen before the rebuild that frees the nodes'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 108) {
-    Write-Output 'FAIL the version is below 1.5.108'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 109) {
+    Write-Output 'FAIL the version is below 1.5.109'
     $failures++
 }
 

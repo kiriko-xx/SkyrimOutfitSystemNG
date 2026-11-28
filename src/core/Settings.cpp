@@ -130,6 +130,7 @@ namespace SOS
 		} else if (holdRebuildRounds > 10000) {
 			holdRebuildRounds = 10000;
 		}
+		detachBeforeRebuild = ini.GetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild);
 
 		compatAdvancedNudityDetection = ini.GetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		compatProceduralArmorDamage = ini.GetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
@@ -266,6 +267,7 @@ namespace SOS
 		ini.SetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
 		ini.SetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs);
 		ini.SetLongValue("Debug", "HoldRebuildRounds", holdRebuildRounds);
+		ini.SetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild);
 		ini.SetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		ini.SetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		ini.SetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);

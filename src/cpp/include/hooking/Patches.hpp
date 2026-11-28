@@ -100,6 +100,14 @@ namespace Hooking {
         // released oldest first; 0 holds nothing. Grep the log for "Hold:".
         void HoldRebuildClones(RE::Actor* a_actor, unsigned a_seq);
 
+        // 1.5.109, main thread only, called just before an engine rebuild. With
+        // [Debug] DetachBeforeRebuild on, every clone the two bipeds still hold is
+        // checked for a parent node and unlinked from it, with its reference count
+        // printed first. The count says who else points at the previous generation;
+        // the unlink is what stops the next teardown from leaving a node of it
+        // reachable from the scene graph. Grep the log for "Detach:".
+        void DetachBipedClonesBeforeRebuild(RE::Actor* a_actor, unsigned a_seq);
+
         // 1.5.101 probe, main thread only, called just before the engine rebuild. With
         // [Debug] HoldDisplacedMs set, the plugin keeps a reference to the clones the biped
         // still holds at that moment - the set the rebuild is about to displace - for that

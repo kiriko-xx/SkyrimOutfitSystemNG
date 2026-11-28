@@ -106,17 +106,22 @@ namespace SOS
 		// while the rebuild times grow. 0 = no holding at all.
 		int holdDisplacedMs{ 0 };
 
-		// [Debug] - 1.5.108. 1.5.107 finally measured where the clones live: the moment
-		// this plugin calls ApplyArmorAddon the slot still holds no geometry at all
-		// (6777 of 6777 slot lines read "part 1 clone 0"), and the clones only appear
-		// afterwards - 3 to 4 per biped at the end of the rebuild. Every earlier hold
-		// probe (1.5.101-1.5.103) took its snapshot at that dead moment and therefore
-		// held almost nothing; 1.5.100, which took them at the end of the rebuild, is
-		// the only one that held the real nodes, and it did stop the crash. This keeps
-		// the clones of the last N rebuilds alive, so the teardown of the next rebuild
-		// cannot free a node a reader still points at, and the memory cost stays at a
-		// few hundred nodes instead of the whole session. 0 = hold nothing.
-		int holdRebuildRounds{ 64 };
+		// [Debug] - 1.5.108/1.5.109. Holding the clones of the last N rebuilds was the
+		// last hypothesis left from 1.5.100, and its cost is what closed it: 64 rounds
+		// held 449 clones (8 per rebuild) and private memory went from 20.9 GB to
+		// 35.6 GB, i.e. about 35 MB per clone, and the burst still died at rebuild 354.
+		// Worse, 143 of the 289 releases reported a clone that something else still
+		// referenced 64 rebuilds after its own - so the readers outlive any window that
+		// can be paid for. The teardown itself is what leaves those pointers behind, so
+		// 1.5.109 unlinks the previous generation before the rebuild instead
+		// (DetachBeforeRebuild). This knob stays for a bisect only. 0 = hold nothing.
+		int holdRebuildRounds{ 0 };
+
+		// [Debug] - 1.5.109. Before each rebuild, a clone the biped still holds is
+		// checked for a parent node, unlinked from it, and counted in the log. The
+		// question it answers is the one 1.5.108 could not: whether the nodes the
+		// readers die on are still reachable from the scene graph. 0 turns it off.
+		bool detachBeforeRebuild{ true };
 
 		// [Compatibility] - targeted integrations with mods that ask the game what
 		// the player is wearing. The generic Papyrus "perception" hooks were

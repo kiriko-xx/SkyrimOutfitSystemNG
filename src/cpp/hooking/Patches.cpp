@@ -1337,6 +1337,68 @@ namespace Hooking {
             LOG(debug, "Hold: rebuild #{} {:08X} kept {} clone(s) for {} rebuild(s); {} held in {} round(s).", a_seq, a_actor->GetFormID(), kept, rounds, g_heldRoundClones, g_heldRounds.size());
         }
 
+        // 1.5.109. 1.5.108 closed the hold axis with numbers instead of another setting: 64
+        // rounds really did keep the clones of 64 rebuilds alive - 449 clones, 8 per rebuild -
+        // and private memory went from 20.9 GB to 35.6 GB, about 35 MB per clone, and the burst
+        // still died, at rebuild 354. 143 of the 289 releases also reported a clone that
+        // something else still referenced 64 rebuilds after its own, so the readers outlive any
+        // window this could pay for. That leaves one question: are the nodes they read still
+        // reachable from the scene graph? This walks both bipeds just before the rebuild, and
+        // for every clone that still has a parent it prints the reference count and unlinks it,
+        // so the teardown that follows cannot leave a node of the previous generation hanging
+        // under a node the next frame still walks. Nothing is kept alive here.
+        namespace {
+            std::atomic<unsigned long long> g_detachRounds{ 0 };
+            std::atomic<unsigned long long> g_detachSeen{ 0 };
+            std::atomic<unsigned long long> g_detachParented{ 0 };
+            std::atomic<unsigned long long> g_detachLoose{ 0 };
+        }
+
+        void DetachBipedClonesBeforeRebuild(RE::Actor* a_actor, unsigned a_seq) {
+            if (!a_actor) return;
+            if (!SOS::Settings::Get().detachBeforeRebuild) return;
+            // Only when a rebuild really follows: the clones unlinked here are the pieces on
+            // screen, and the rebuild is what puts them back.
+            if (!a_actor->Is3DLoaded() || !a_actor->GetActorRuntimeData().currentProcess) return;
+            unsigned seen = 0;
+            unsigned parented = 0;
+            unsigned detached = 0;
+            for (const bool firstPerson : { false, true }) {
+                auto* anim = a_actor->GetBiped(firstPerson).get();
+                if (!anim) continue;
+                std::unordered_set<const void*> seenClones;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    const RE::NiPointer<RE::NiAVObject>* slots[2] = {
+                        &anim->objects[bit].partClone,
+                        &anim->bufferedObjects[bit].partClone,
+                    };
+                    for (const auto* slot : slots) {
+                        auto* clone = slot->get();
+                        if (!clone) continue;
+                        if (!seenClones.insert(clone).second) continue;
+                        ++seen;
+                        auto* parent = clone->parent;
+                        if (!parent) {
+                            ++g_detachLoose;
+                            continue;
+                        }
+                        ++parented;
+                        const auto refs = clone->GetRefCount();
+                        LOG(debug, "Detach: rebuild #{} {:08X} {} biped slot {:02}: clone 0x{:X} still hangs under a node (ref {}) and was unlinked before the rebuild.", a_seq, a_actor->GetFormID(), firstPerson ? "first person" : "third person", bit, reinterpret_cast<std::uintptr_t>(clone), refs);
+                        parent->DetachChild(clone);
+                        ++detached;
+                    }
+                }
+            }
+            g_detachSeen.fetch_add(seen, std::memory_order_relaxed);
+            g_detachParented.fetch_add(parented, std::memory_order_relaxed);
+            const auto rounds = ++g_detachRounds;
+            LOG(debug, "Detach: rebuild #{} {:08X} had {} clone(s), {} still hung under a node, {} unlinked.", a_seq, a_actor->GetFormID(), seen, parented, detached);
+            if (rounds % 50 == 0) {
+                LOG(debug, "Detach: {} rebuild(s) so far: {} clone(s) seen, {} still hung under a node, {} never had one.", rounds, g_detachSeen.load(), g_detachParented.load(), g_detachLoose.load());
+            }
+        }
+
         // 1.5.101 probe. 1.5.100 held every clone a rebuild left behind, forever: the game
         // never crashed again in 165 rebuilds, but it leaked one model set per rebuild (13 GB,
         // then 14 GB) and single rebuilds stretched from 124 ms to 16 s, 23 s and 99 s until the

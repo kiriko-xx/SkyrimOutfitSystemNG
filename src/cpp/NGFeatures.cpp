@@ -230,6 +230,11 @@ namespace SOS::Features
 		g_rebuildStartMs.store(startedMs, std::memory_order_relaxed);
 		SKSE::log::debug("Custom: engine rebuild #{} starting for {:08X} ({} ms after the previous one finished).",
 			seq, a_actor->GetFormID(), previousEndMs ? startedMs - previousEndMs : 0);
+		// 1.5.109: the clones the biped still holds here are the previous generation, and
+		// whatever the readers die on is one of them. Unlink them from their parent node
+		// first, so the rebuild that follows cannot leave them reachable (see the log line
+		// for how many are still hung, and with what reference count).
+		Hooking::CustomSkinPlayer::DetachBipedClonesBeforeRebuild(a_actor, static_cast<unsigned>(seq));
 		// 1.5.101: with [Debug] HoldDisplacedMs set, hold the clones the biped is
 		// about to lose for that many ms, so a reader still pointing at them does
 		// not read freed memory (see HoldDisplacedClones). Has to run BEFORE the
