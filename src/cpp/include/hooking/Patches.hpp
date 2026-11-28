@@ -93,6 +93,13 @@ namespace Hooking {
         // over. Grep the log for "Audit:".
         void AuditBipeds(RE::Actor* a_actor, unsigned a_seq);
 
+        // 1.5.108, main thread only, called right after an engine rebuild, next to
+        // AuditBipeds. With [Debug] HoldRebuildRounds set, the clones the rebuild left
+        // in both bipeds are kept alive for that many rebuilds, so the next rebuild's
+        // teardown cannot free a node a reader still points at. Older rounds are
+        // released oldest first; 0 holds nothing. Grep the log for "Hold:".
+        void HoldRebuildClones(RE::Actor* a_actor, unsigned a_seq);
+
         // 1.5.101 probe, main thread only, called just before the engine rebuild. With
         // [Debug] HoldDisplacedMs set, the plugin keeps a reference to the clones the biped
         // still holds at that moment - the set the rebuild is about to displace - for that

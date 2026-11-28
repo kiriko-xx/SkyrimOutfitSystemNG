@@ -1253,6 +1253,90 @@ namespace Hooking {
             }
         }
 
+        // 1.5.108. The probes before this one took their snapshot at the wrong moment. Every
+        // slot line of the 1.5.107 run reads "part 1 clone 0" - 6777 of 6777 - so at the
+        // moment this plugin asks the engine to attach the piece, the biped holds no geometry at all; the
+        // clones appear afterwards, and AuditBipeds sees 3 to 4 of them at the end of each
+        // rebuild. That is why 1.5.101-1.5.103 held almost nothing and why their result
+        // ("a bounded hold does not help") says nothing about holding itself: 1.5.100, the
+        // one probe that took the clones at the end of the rebuild, is the only experiment
+        // where the crash stopped at all. This holds that set - a handful of nodes per
+        // rebuild - for a bounded number of rebuilds:
+        //   a burst still crashes with the window at 64 -> the reader outlives 64
+        //     rebuilds, so the free has to be prevented further upstream;
+        //   the burst survives -> the readers only need the old nodes for a few rebuilds,
+        //     and this bounded hold is the fix, not another probe.
+        // Cost stays at a few hundred nodes: the whole-session hold of 1.5.100 cost a model
+        // set per rebuild (13 GB) and 99 s rebuilds, this cannot, because it is capped.
+        namespace {
+            struct HeldRound {
+                unsigned seq = 0;
+                std::vector<RE::NiPointer<RE::NiAVObject>> clones;
+            };
+
+            // Oldest first; only the game thread touches these.
+            std::vector<HeldRound> g_heldRounds;
+            std::size_t g_heldRoundClones = 0;
+            // Even a silly setting (10000 rounds) must not turn into the 1.5.100 leak.
+            constexpr std::size_t kMaxHeldRoundClones = 4096;
+
+            // Drops the oldest round and reports what the release actually freed: a clone
+            // still referenced by the engine or by a renderer list has a reference count
+            // above the one this hold contributed.
+            void ReleaseOldestHeldRound(unsigned a_seq) {
+                if (g_heldRounds.empty()) return;
+                auto& oldest = g_heldRounds.front();
+                std::size_t stillReferenced = 0;
+                for (const auto& clone : oldest.clones) {
+                    if (clone && clone->GetRefCount() > 1) ++stillReferenced;
+                }
+                const auto released = oldest.clones.size();
+                const auto seq = oldest.seq;
+                g_heldRoundClones -= released;
+                g_heldRounds.erase(g_heldRounds.begin());
+                LOG(debug, "Hold: rebuild #{} released the {} clone(s) of rebuild #{}; {} of them were still referenced from elsewhere; {} held in {} round(s).", a_seq, released, seq, stillReferenced, g_heldRoundClones, g_heldRounds.size());
+            }
+        }
+
+        void HoldRebuildClones(RE::Actor* a_actor, unsigned a_seq) {
+            if (!a_actor) return;
+            const int rounds = std::clamp(SOS::Settings::Get().holdRebuildRounds, 0, 10000);
+            if (rounds <= 0) {
+                while (!g_heldRounds.empty()) {
+                    ReleaseOldestHeldRound(a_seq);
+                }
+                return;
+            }
+            HeldRound round;
+            round.seq = a_seq;
+            std::unordered_set<const void*> seen;
+            for (const bool firstPerson : { false, true }) {
+                auto* anim = a_actor->GetBiped(firstPerson).get();
+                if (!anim) continue;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    const RE::NiPointer<RE::NiAVObject>* slots[2] = {
+                        &anim->objects[bit].partClone,
+                        &anim->bufferedObjects[bit].partClone,
+                    };
+                    for (const auto* slot : slots) {
+                        if (!*slot) continue;
+                        if (!seen.insert(slot->get()).second) continue;
+                        // The copy is the point: a NiPointer keeps the node alive past the
+                        // teardown that would otherwise free it.
+                        round.clones.push_back(*slot);
+                    }
+                }
+            }
+            while (!g_heldRounds.empty() && (static_cast<int>(g_heldRounds.size()) >= rounds || g_heldRoundClones + round.clones.size() > kMaxHeldRoundClones)) {
+                ReleaseOldestHeldRound(a_seq);
+            }
+            if (round.clones.empty()) return;
+            const auto kept = round.clones.size();
+            g_heldRoundClones += kept;
+            g_heldRounds.push_back(std::move(round));
+            LOG(debug, "Hold: rebuild #{} {:08X} kept {} clone(s) for {} rebuild(s); {} held in {} round(s).", a_seq, a_actor->GetFormID(), kept, rounds, g_heldRoundClones, g_heldRounds.size());
+        }
+
         // 1.5.101 probe. 1.5.100 held every clone a rebuild left behind, forever: the game
         // never crashed again in 165 rebuilds, but it leaked one model set per rebuild (13 GB,
         // then 14 GB) and single rebuilds stretched from 124 ms to 16 s, 23 s and 99 s until the

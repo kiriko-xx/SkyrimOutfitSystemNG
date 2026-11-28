@@ -106,6 +106,18 @@ namespace SOS
 		// while the rebuild times grow. 0 = no holding at all.
 		int holdDisplacedMs{ 0 };
 
+		// [Debug] - 1.5.108. 1.5.107 finally measured where the clones live: the moment
+		// this plugin calls ApplyArmorAddon the slot still holds no geometry at all
+		// (6777 of 6777 slot lines read "part 1 clone 0"), and the clones only appear
+		// afterwards - 3 to 4 per biped at the end of the rebuild. Every earlier hold
+		// probe (1.5.101-1.5.103) took its snapshot at that dead moment and therefore
+		// held almost nothing; 1.5.100, which took them at the end of the rebuild, is
+		// the only one that held the real nodes, and it did stop the crash. This keeps
+		// the clones of the last N rebuilds alive, so the teardown of the next rebuild
+		// cannot free a node a reader still points at, and the memory cost stays at a
+		// few hundred nodes instead of the whole session. 0 = hold nothing.
+		int holdRebuildRounds{ 64 };
+
 		// [Compatibility] - targeted integrations with mods that ask the game what
 		// the player is wearing. The generic Papyrus "perception" hooks were
 		// removed: no installed mod called them.

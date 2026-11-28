@@ -336,10 +336,37 @@ if ($ownerBeforeAt -lt 0) {
     $failures++
 }
 
+# 4k) 1.5.108: 1.5.107 measured where the clones actually live - at the moment ApplyArmorAddon
+# is called the slot holds no geometry at all (6777 of 6777 slot lines read "clone 0"), and the
+# clones appear afterwards, 3 to 4 per biped at the end of each rebuild. So 1.5.101-1.5.103 held
+# nothing real, and 1.5.100 - the one probe that took them after the rebuild - is the only one
+# that ever stopped the crash. This holds that set for a bounded number of rebuilds.
+$patchesHeader = Read-RepoFile 'src/cpp/include/hooking/Patches.hpp'
+Assert-Contains $patchesHeader 'void HoldRebuildClones(RE::Actor* a_actor, unsigned a_seq);' 'the bounded hold is declared'
+Assert-Contains $settings 'int holdRebuildRounds{ 64 };' 'the bounded hold has a round budget'
+Assert-Contains $settingsCpp 'ini.GetLongValue("Debug", "HoldRebuildRounds", holdRebuildRounds)' 'the budget is read from [Debug] HoldRebuildRounds'
+Assert-Contains $settingsCpp 'ini.SetLongValue("Debug", "HoldRebuildRounds", holdRebuildRounds)' 'the budget is written back to the ini'
+Assert-Contains $patches 'void HoldRebuildClones(RE::Actor* a_actor, unsigned a_seq)' 'the bounded hold is defined'
+Assert-Contains $patches 'round.clones.push_back(*slot);' 'the hold takes a reference to the clones the rebuild left behind'
+Assert-Contains $patches 'if (clone && clone->GetRefCount() > 1) ++stillReferenced;' 'the release reports what the hold actually freed'
+Assert-Contains $patches 'kept {} clone(s) for {} rebuild(s)' 'the hold reports how much it keeps'
+Assert-Contains $patches 'released the {} clone(s) of rebuild #{}' 'the release reports which round it let go'
+Assert-Contains $patches 'kMaxHeldRoundClones = 4096' 'the hold cannot grow into the 1.5.100 leak'
+Assert-Absent $patches 'g_heldClones' 'the closed ended probe stays removed'
+$holdCallAt = $features.IndexOf('HoldRebuildClones(a_actor, static_cast<unsigned>(seq));')
+$auditCallAt = $features.IndexOf('AuditBipeds(a_actor, static_cast<unsigned>(seq));')
+if ($holdCallAt -lt 0) {
+    Write-Output 'FAIL nothing holds the clones after the rebuild'
+    $failures++
+} elseif ($auditCallAt -lt 0 -or $holdCallAt -lt $auditCallAt) {
+    Write-Output 'FAIL the hold has to run after the rebuild, where the clones exist'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 107) {
-    Write-Output 'FAIL the version is below 1.5.107'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 108) {
+    Write-Output 'FAIL the version is below 1.5.108'
     $failures++
 }
 
