@@ -105,6 +105,13 @@ namespace SOS
 		} else if (rebuildGapMs > 5000) {
 			rebuildGapMs = 5000;
 		}
+		menuRebuildGapMs = static_cast<int>(ini.GetLongValue("Debug", "MenuRebuildGapMs", menuRebuildGapMs));
+		if (menuRebuildGapMs < 0) {
+			menuRebuildGapMs = 0;
+		} else if (menuRebuildGapMs > 5000) {
+			menuRebuildGapMs = 5000;
+		}
+		pureEngineRebuild = ini.GetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
 
 		compatAdvancedNudityDetection = ini.GetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		compatProceduralArmorDamage = ini.GetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
@@ -236,6 +243,8 @@ namespace SOS
 		ini.SetBoolValue("Debug", "ExtraLogging", extraLogging);
 		ini.SetBoolValue("Debug", "InstallHooks", installHooks);
 		ini.SetLongValue("Debug", "RebuildGapMs", rebuildGapMs);
+		ini.SetLongValue("Debug", "MenuRebuildGapMs", menuRebuildGapMs);
+		ini.SetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
 		ini.SetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		ini.SetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		ini.SetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);

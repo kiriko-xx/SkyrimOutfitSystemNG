@@ -68,6 +68,22 @@ namespace SOS
 		// and again.
 		int rebuildGapMs{ 90 };
 
+		// [Debug] - 1.5.99. The quick picker asks for a rebuild from inside the
+		// framework's render callback, a path RebuildGapMs never covered, so every
+		// press of the random key became one full biped rebuild at the next frame
+		// boundary - 376 of them before the 1.5.98 test died. This gap is that
+		// path's own cadence: the first press applies at once, and while the player
+		// keeps pressing the biped is rebuilt once per gap, so the preview still
+		// moves but a burst costs a hundred rebuilds instead of a thousand.
+		// 0 restores one rebuild per press.
+		int menuRebuildGapMs{ 400 };
+
+		// [Debug] - 1.5.99 diagnostic. When set, the plugin hides nothing and
+		// attaches nothing, and only asks the engine to rebuild the biped with
+		// the real gear. That separates "repeated real rebuilds" from "the clones
+		// this plugin attaches" as the source of the crash. Off in normal use.
+		bool pureEngineRebuild{ false };
+
 		// [Compatibility] - targeted integrations with mods that ask the game what
 		// the player is wearing. The generic Papyrus "perception" hooks were
 		// removed: no installed mod called them.

@@ -228,6 +228,9 @@ namespace SOS::Features
 		bool g_refreshSeen{ false };
 		std::chrono::steady_clock::time_point g_refreshDue{};
 		std::chrono::steady_clock::time_point g_refreshLast{};
+		// 1.5.99: when a rebuild performed from a recorded wish last ran. The quick
+		// picker keeps its own cadence off this stamp (see RecordPendingRefresh).
+		std::chrono::steady_clock::time_point g_menuLastEnd{};
 
 		std::atomic<bool> g_pumpQueued{ false };
 
@@ -241,11 +244,31 @@ namespace SOS::Features
 		// but inside a menu render callback. It replaces an older wish (the last
 		// press wins) and is due at once - what it waits for is the frame boundary,
 		// not a gap, so the pump below performs it at the next task.
+		//
+		// 1.5.99: the quick picker goes through this path, not through RequestRefresh,
+		// so [Debug] RebuildGapMs never throttled a burst of its presses - every one
+		// of them became a rebuild at the next frame boundary, 376 of them before the
+		// 1.5.98 test took the game down. This path has a cadence of its own now
+		// ([Debug] MenuRebuildGapMs): the first press still applies at once, because a
+		// single press must not feel delayed, and while the player keeps pressing the
+		// biped is rebuilt once per gap. The preview keeps moving that way - waiting
+		// for the presses to stop would freeze the picture for as long as they last,
+		// which is the whole point of pressing the key. 0 restores one rebuild per press.
 		void RecordPendingRefresh(std::uint32_t a_id)
 		{
 			std::lock_guard lock(g_refreshMutex);
+			const auto now = std::chrono::steady_clock::now();
+			const auto gap = std::chrono::milliseconds(std::clamp(Settings::Get().menuRebuildGapMs, 0, 5000));
 			g_refreshPendingActor = a_id;
-			g_refreshDue = std::chrono::steady_clock::now();
+			g_refreshDue = now;
+			if (gap.count() > 0) {
+				const auto cadence = g_menuLastEnd + gap;
+				if (now < cadence) {
+					g_refreshDue = cadence;
+					SKSE::log::debug("Custom: the rebuild for {:08X} waits {} ms for the menu cadence.", a_id,
+						std::chrono::duration_cast<std::chrono::milliseconds>(cadence - now).count());
+				}
+			}
 			++g_refreshCoalesced;
 		}
 
@@ -346,6 +369,7 @@ namespace SOS::Features
 			g_refreshPendingActor = 0;
 			g_refreshCoalesced = 0;
 			g_refreshLast = std::chrono::steady_clock::now();
+			g_menuLastEnd = g_refreshLast;
 		}
 		auto* actor = RE::TESForm::LookupByID<RE::Actor>(pending);
 		if (!actor) {

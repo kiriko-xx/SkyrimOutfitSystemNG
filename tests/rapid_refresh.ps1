@@ -143,10 +143,40 @@ if ($auditCallAt -lt 0 -or $auditAppliesAt -lt 0 -or $auditCallAt -lt $auditAppl
     $failures++
 }
 
+# 4c) 1.5.99: the audit cleared the clones (kept is 0 in every round, no clone is reachable from
+# two places), and turning ProceduralArmorDamage off - i.e. not writing the real item back over the
+# clone - still crashed at the same site. So two knobs, both read from the ini:
+#  - [Debug] MenuRebuildGapMs: the quick picker asks for its rebuild from inside the render callback,
+#    which is the path that never went through RebuildGapMs - its 376 rebuilds are what the 1.5.98
+#    test died of. The path now keeps a cadence of its own: the first press applies at once, and while
+#    the player keeps pressing the biped is rebuilt once per gap, so the preview keeps moving instead
+#    of freezing until the presses stop (which is what the feature is for). 0 = one rebuild per press.
+#  - [Debug] PureEngineRebuild: hide nothing, attach nothing, keep rebuilding with the real gear.
+#    That is the control which separates "repeated real rebuilds" from "the clones we attach".
+$settingsH = Read-RepoFile 'src/core/Settings.h'
+Assert-Contains $settingsH 'int menuRebuildGapMs{ 400 };' 'the quick picker cadence is a setting with a real default'
+Assert-Contains $settingsH 'bool pureEngineRebuild{ false };' 'the diagnostic rebuild mode is off by default'
+$settingsCpp = Read-RepoFile 'src/core/Settings.cpp'
+Assert-Contains $settingsCpp 'ini.GetLongValue("Debug", "MenuRebuildGapMs", menuRebuildGapMs)' 'the picker cadence is read from the ini'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild)' 'the diagnostic mode is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetLongValue("Debug", "MenuRebuildGapMs", menuRebuildGapMs)' 'the picker cadence is written back to the ini'
+# The definition and the forward declaration share their first line, so the assertions below read
+# the file as a whole; every one of these strings only exists inside RecordPendingRefresh.
+Assert-Contains $features 'Settings::Get().menuRebuildGapMs' 'the wish recorded by the quick picker honours its cadence'
+Assert-Contains $features 'const auto cadence = g_menuLastEnd + gap;' 'a press inside the cadence waits for the next slot instead of rebuilding'
+Assert-Contains $features 'g_refreshDue = now;' 'the first press is not delayed'
+Assert-Contains $features 'waits {} ms for the menu cadence' 'a press held back by the cadence is visible in the log'
+Assert-Absent $features 'applyIdleDelayMs' 'the idle debounce that froze the preview during a burst is gone'
+Assert-Contains $features 'g_menuLastEnd = g_refreshLast;' 'the cadence follows the rebuild that actually ran'
+if (($patches -split 'SOS::Settings::Get\(\).pureEngineRebuild').Count - 1 -lt 2) {
+    Write-Output 'FAIL the diagnostic mode has to gate both the hiding and the attach'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 98) {
-    Write-Output 'FAIL the version is below 1.5.98'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 99) {
+    Write-Output 'FAIL the version is below 1.5.99'
     $failures++
 }
 

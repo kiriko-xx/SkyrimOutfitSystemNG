@@ -79,6 +79,13 @@ namespace Hooking {
         if (SOS::GameState::IsLoading()) {
             return false;
         }
+        if (SOS::Settings::Get().pureEngineRebuild) {
+            // 1.5.99 diagnostic, see pureEngineRebuild in Settings.h: hide nothing and
+            // attach nothing, so the engine rebuilds the biped from the real gear. The
+            // rebuild requests keep running, which is the point - this is the control
+            // that separates "repeated real rebuilds" from "the clones we attach".
+            return false;
+        }
         LogExit exitPrint("ShouldOverrideSkinning"sv);
         auto service = outfit_service_get_singleton_ptr();
         if (!target) {
@@ -775,6 +782,12 @@ namespace Hooking {
             //
             auto svc = outfit_service_get_singleton_ptr();
             auto outfit = svc->inner().current_outfit_ptr(actor->GetFormID());
+
+            if (outfit && SOS::Settings::Get().pureEngineRebuild) {
+                // 1.5.99 diagnostic (see Settings.h): the display set is ignored, so this
+                // pass attaches nothing and the engine keeps the real gear.
+                outfit = nullptr;
+            }
 
             // Get actor inventory and equipped items
             auto inventory = actor->GetInventoryChanges();
