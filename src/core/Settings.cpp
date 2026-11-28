@@ -111,6 +111,12 @@ namespace SOS
 		} else if (menuRebuildGapMs > 5000) {
 			menuRebuildGapMs = 5000;
 		}
+		menuSettleMs = static_cast<int>(ini.GetLongValue("Debug", "MenuSettleMs", menuSettleMs));
+		if (menuSettleMs < 0) {
+			menuSettleMs = 0;
+		} else if (menuSettleMs > 5000) {
+			menuSettleMs = 5000;
+		}
 		pureEngineRebuild = ini.GetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
 		holdDisplacedMs = static_cast<int>(ini.GetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs));
 		if (holdDisplacedMs < 0) {
@@ -250,6 +256,7 @@ namespace SOS
 		ini.SetBoolValue("Debug", "InstallHooks", installHooks);
 		ini.SetLongValue("Debug", "RebuildGapMs", rebuildGapMs);
 		ini.SetLongValue("Debug", "MenuRebuildGapMs", menuRebuildGapMs);
+		ini.SetLongValue("Debug", "MenuSettleMs", menuSettleMs);
 		ini.SetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
 		ini.SetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs);
 		ini.SetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);

@@ -266,7 +266,17 @@ namespace SOS::Features
 			const auto gap = std::chrono::milliseconds(std::clamp(Settings::Get().menuRebuildGapMs, 0, 5000));
 			g_refreshPendingActor = a_id;
 			g_refreshDue = now;
-			if (gap.count() > 0) {
+			const auto settle = std::chrono::milliseconds(std::clamp(Settings::Get().menuSettleMs, 0, 5000));
+			if (settle.count() > 0) {
+				// 1.5.104: debounce instead of a cadence. The ceiling of this rebuild path is
+				// a few hundred real geometry swaps per actor (a single-piece illusion died at
+				// rebuild 568, so it is not the piece count), and a cadence cannot stay under a
+				// ceiling while the key keeps being pressed. Each press pushes the due point
+				// back, so a burst of any length ends with exactly one rebuild once the presses
+				// stop.
+				g_refreshDue = now + settle;
+				SKSE::log::debug("Custom: the rebuild for {:08X} waits {} ms for the presses to stop.", a_id, settle.count());
+			} else if (gap.count() > 0) {
 				const auto cadence = g_menuLastEnd + gap;
 				if (now < cadence) {
 					g_refreshDue = cadence;

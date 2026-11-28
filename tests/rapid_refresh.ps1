@@ -249,10 +249,34 @@ if ($attachedCallAt -lt 0) {
     $failures++
 }
 
+# 4g) 1.5.104: 1.5.99-1.5.103 measured the ceiling of this rebuild path - 118-809 real geometry
+# swaps always ended in the engine's release queue or allocator, and a single-piece illusion died at
+# rebuild 568, so the damage counts rebuilds and not pieces. A cadence cannot stay under a ceiling
+# while the key is held, so the quick picker debounces: every press pushes the rebuild back and a
+# burst of any length ends with one rebuild once the presses stop.
+$settingsH = Read-RepoFile 'src/core/Settings.h'
+$settingsCpp = Read-RepoFile 'src/core/Settings.cpp'
+Assert-Contains $settingsH 'int menuSettleMs{ 350 };' 'the settle window is a setting'
+Assert-Contains $settingsCpp '"Debug", "MenuSettleMs"' 'the settle window is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetLongValue("Debug", "MenuSettleMs", menuSettleMs);' 'the settle window is written back to the ini'
+Assert-Contains $features 'const auto settle = std::chrono::milliseconds(std::clamp(Settings::Get().menuSettleMs, 0, 5000));' 'the menu path reads the settle window'
+Assert-Contains $features 'g_refreshDue = now + settle;' 'every press pushes the rebuild back'
+Assert-Contains $features 'waits {} ms for the presses to stop.' 'the debounce is visible in the log'
+Assert-Contains $features '} else if (gap.count() > 0) {' 'the old cadence stays available behind MenuSettleMs=0'
+$settleAt = $features.IndexOf('g_refreshDue = now + settle;')
+$cadenceAt = $features.IndexOf('const auto cadence = g_menuLastEnd + gap;')
+if ($settleAt -lt 0) {
+    Write-Output 'FAIL the menu path never debounces'
+    $failures++
+} elseif ($cadenceAt -lt 0 -or $settleAt -gt $cadenceAt) {
+    Write-Output 'FAIL the settle window has to be decided before the cadence branch'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 103) {
-    Write-Output 'FAIL the version is below 1.5.103'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 104) {
+    Write-Output 'FAIL the version is below 1.5.104'
     $failures++
 }
 

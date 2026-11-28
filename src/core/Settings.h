@@ -78,6 +78,18 @@ namespace SOS
 		// 0 restores one rebuild per press.
 		int menuRebuildGapMs{ 400 };
 
+		// [Debug] - 1.5.104. 1.5.99-1.5.103 measured the ceiling of the engine's
+		// rebuild path: 1888 rebuilds that only rebuilt the real gear did no harm
+		// (1 ms each), 2035 rebuilt with an empty illusion did no harm (3 ms), but
+		// 118-809 rebuilds that really swapped the geometry always ended in the
+		// engine's release queue or allocator - and a single-piece illusion died at
+		// rebuild 568, i.e. the damage counts rebuilds, not pieces. A cadence can
+		// never stay under that ceiling while the key is held, so this window
+		// debounces instead: every press pushes the rebuild back, and the biped is
+		// rebuilt once the keys go quiet. A thousand presses in a row therefore
+		// cost one rebuild, not a thousand. 0 restores the 1.5.99 cadence above.
+		int menuSettleMs{ 350 };
+
 		// [Debug] - 1.5.99 diagnostic. When set, the plugin hides nothing and
 		// attaches nothing, and only asks the engine to rebuild the biped with
 		// the real gear. That separates "repeated real rebuilds" from "the clones
