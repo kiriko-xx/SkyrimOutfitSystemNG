@@ -13,12 +13,17 @@ namespace SOS::Features
 {
 	// Re-runs the equipment update for one actor so that a changed outfit becomes
 	// visible immediately (same two calls the Papyrus RefreshArmorFor uses).
+	// 1.5.96: always executed on the game thread. A call from anywhere else (the
+	// menu windows run on the render thread) is handed to the main-thread task
+	// queue instead, because rebuilding the biped while the renderer walks the
+	// same nodes is what the burst crashes were.
 	void RefreshActor(RE::Actor* a_actor);
 
 	// Same refresh, rate limited: when outfits are assigned in quick succession
 	// the engine rebuild is coalesced into one update per gap instead of one per
-	// press. FlushDeferredRefresh() is called once a frame from the main thread
-	// poll, so a burst never leaves the last press unapplied.
+	// press. The waiting wish is performed by a main-thread task that re-arms
+	// itself until the gap has passed, so a burst never leaves the last press
+	// unapplied and no rebuild ever runs off the game thread.
 	void RequestRefresh(RE::Actor* a_actor);
 	void FlushDeferredRefresh();
 

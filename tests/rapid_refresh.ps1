@@ -93,10 +93,23 @@ if ($guardAt -lt 0 -or $releaseAt -lt 0 -or $guardAt -gt $releaseAt) {
     $failures++
 }
 
-# 4) version
+# 4) 1.5.96: an engine rebuild never runs off the game thread
+# The menu windows are drawn on the render thread (that is the frame the crash stacks show),
+# so a rebuild asked for there is handed to the main thread task queue instead of running in
+# place. Both halves are checked: the gate in RefreshActor and the pump for a rate limited wish.
+$refresh = Get-Block $features 'void RefreshActor(RE::Actor* a_actor)' 'namespace'
+Assert-Contains $features 'bool IsGameThread()' 'the rebuild can tell which thread it is on'
+Assert-Contains $refresh 'if (!IsGameThread()) {' 'the rebuild refuses to run off the game thread'
+Assert-Contains $refresh 'RunOnGameThread([id]() {' 'such a rebuild is handed to the main thread'
+Assert-Contains $features 'void PumpPendingRefresh()' 'a deferred wish has a main thread pump'
+$flush = Get-Block $features 'void FlushDeferredRefresh()' 'std::vector<std::string> OutfitNames'
+Assert-Contains $flush 'PumpPendingRefresh();' 'the flush only arms the task when it is called off the game thread'
+Assert-Contains $features 'g_pumpQueued.exchange(true' 'at most one pump task is in flight'
+
+# 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 95) {
-    Write-Output 'FAIL the version is below 1.5.95'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 96) {
+    Write-Output 'FAIL the version is below 1.5.96'
     $failures++
 }
 

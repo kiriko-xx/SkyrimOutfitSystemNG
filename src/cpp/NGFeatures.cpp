@@ -2,12 +2,15 @@
 #include "OutfitSystem.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <fstream>
 #include <random>
 #include <sstream>
 
+#include "GameState.h"
 #include "I18n.h"
 #include "NGHotkeys.h"
 #include "MenuUI.h"
@@ -20,6 +23,7 @@
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
+#include <Windows.h>
 
 namespace SOS::Features
 {
@@ -63,11 +67,56 @@ namespace SOS::Features
 			using namespace std::chrono;
 			return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 		}
+
+		// 1.5.96: the menu windows are drawn on the render thread, while an engine rebuild
+		// tears down the biped the renderer is walking. Rebuilding from there is what the
+		// crash logs show: the render thread later culls a scene node the rebuild already
+		// released (SkyrimSE+150A3B7 / +1509046: [obj+0x128] -> [0x70] on a freed node). A rebuild is
+		// therefore only ever executed on the game thread; requests from anywhere else are
+		// handed to the main-thread task queue, the same place the hotkey path and the
+		// morph bake already use.
+		bool IsGameThread()
+		{
+			const auto* main = RE::Main::GetSingleton();
+			const auto  expected = main ? main->threadID : 0;
+			if (expected == 0) {
+				// The main loop has not published its thread id yet. Nothing can be rendered
+				// at that point either, so running inline is what this code did before.
+				return true;
+			}
+			return expected == GetCurrentThreadId();
+		}
+
+		void RunOnGameThread(std::function<void()> a_work)
+		{
+			if (IsGameThread()) {
+				a_work();
+				return;
+			}
+			auto* tasks = SKSE::GetTaskInterface();
+			if (!tasks) {
+				SKSE::log::warn("Custom: no task interface; a game-thread step requested on thread {} was dropped.", GetCurrentThreadId());
+				return;
+			}
+			tasks->AddTask(std::move(a_work));
+		}
 	}
 
 	void RefreshActor(RE::Actor* a_actor)
 	{
 		if (!a_actor) {
+			return;
+		}
+		if (!IsGameThread()) {
+			// 1.5.96: see IsGameThread. The request is not lost, and nothing is
+			// rebuilt while the renderer still walks the nodes of the current frame.
+			const auto id = a_actor->GetFormID();
+			SKSE::log::debug("Custom: engine rebuild for {:08X} was asked for on thread {}; handed to the game thread.", id, GetCurrentThreadId());
+			RunOnGameThread([id]() {
+				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+					RefreshActor(actor);
+				}
+			});
 			return;
 		}
 		if (g_inRefresh) {
@@ -134,6 +183,45 @@ namespace SOS::Features
 		std::chrono::steady_clock::time_point g_refreshDue{};
 		std::chrono::steady_clock::time_point g_refreshLast{};
 
+		std::atomic<bool> g_pumpQueued{ false };
+
+		bool RefreshPending()
+		{
+			std::lock_guard lock(g_refreshMutex);
+			return g_refreshPendingActor != 0;
+		}
+
+		// 1.5.96: a wish recorded by RequestRefresh is performed here, on the game thread,
+		// once the gap has passed. The task re-arms itself while a wish is still waiting,
+		// which is what the old call from the window body used to do - except that one
+		// rebuilt the biped on the render thread. At most one task is in flight, so a burst
+		// of presses adds no work.
+		void PumpPendingRefresh()
+		{
+			if (g_pumpQueued.exchange(true, std::memory_order_acq_rel)) {
+				return;
+			}
+			auto* tasks = SKSE::GetTaskInterface();
+			if (!tasks) {
+				g_pumpQueued.store(false, std::memory_order_release);
+				return;
+			}
+			tasks->AddTask([]() {
+				g_pumpQueued.store(false, std::memory_order_release);
+				if (!IsGameThread()) {
+					return;
+				}
+				if (GameState::IsLoading()) {
+					// A loading screen re-applies the outfit on its own; the wish is not
+					// worth a rebuild in the middle of it.
+					return;
+				}
+				FlushDeferredRefresh();
+				if (RefreshPending()) {
+					PumpPendingRefresh();
+				}
+			});
+		}
 	}
 
 	void RequestRefresh(RE::Actor* a_actor)
@@ -142,6 +230,7 @@ namespace SOS::Features
 			return;
 		}
 		const auto now = std::chrono::steady_clock::now();
+		bool deferred = false;
 		{
 			std::lock_guard lock(g_refreshMutex);
 			const auto gap = RefreshGap();
@@ -151,19 +240,29 @@ namespace SOS::Features
 				g_refreshPendingActor = 0;
 				g_refreshCoalesced = 0;
 			} else {
-				// Too soon: remember the wish, the poll below performs it once the gap
+				// Too soon: remember the wish, the pump below performs it once the gap
 				// has passed. The last press wins, so nothing the player asked for is lost.
 				g_refreshPendingActor = a_actor->GetFormID();
 				g_refreshDue = g_refreshLast + gap;
 				++g_refreshCoalesced;
-				return;
+				deferred = true;
 			}
+		}
+		if (deferred) {
+			PumpPendingRefresh();
+			return;
 		}
 		RefreshActor(a_actor);
 	}
 
 	void FlushDeferredRefresh()
 	{
+		if (!IsGameThread()) {
+			// 1.5.96: the window bodies run on the render thread; they can only arm the
+			// task that performs the rebuild on the game thread.
+			PumpPendingRefresh();
+			return;
+		}
 		if (g_inRefresh) {
 			// The pending wish stays for the next frame; rebuilding a biped from inside a
 			// rebuild is exactly what froze the game.
