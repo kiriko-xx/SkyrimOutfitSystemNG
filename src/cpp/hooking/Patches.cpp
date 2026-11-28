@@ -1080,6 +1080,66 @@ namespace Hooking {
             }
         }
 
+        // 1.5.100 probe. 1.5.99 settled what the crash is not: the rebuilds themselves
+        // cannot be it (1888 of them in one round averaged 1 ms and the game ran on for
+        // another 80 s), and the rounds that do replace geometry die after 300 to 686 of
+        // them. What is left is a node somebody still points at after a later rebuild
+        // freed it - the crash register holds a tbbmalloc free-list pointer, not a node.
+        //
+        // This probe does not try to find the holder yet. It only asks whether the freed
+        // node is one of the biped's clones: with [Debug] KeepBipedRefs set, the plugin
+        // keeps its own strong reference to every clone a rebuild leaves in either biped
+        // (partClone, and the buffered mirror), so the engine's teardown drops its
+        // reference and the memory stays alive.
+        //   still crashes -> the freed node is not a biped part: look at the skeleton and
+        //                    at the renamed physics copies on the next round;
+        //   stops crashing -> the use after free is one of these clones, and the next step
+        //                    is the holder, not the rebuild.
+        // One clone per slot per rebuild is leaked on purpose; a probe, off in normal use.
+        namespace {
+            std::vector<RE::NiPointer<RE::NiAVObject>> g_heldClones;
+            std::unordered_set<const void*> g_heldClonePointers;
+            constexpr std::size_t kMaxHeldClones = 20000;
+            bool g_heldCloneCapLogged = false;
+        }
+
+        void HoldBipedRefs(RE::Actor* a_actor, unsigned a_seq) {
+            if (!a_actor) return;
+            if (!SOS::Settings::Get().keepBipedRefs) return;
+            const auto actor = a_actor->GetFormID();
+            std::size_t added = 0;
+            std::size_t filled = 0;
+            for (const bool firstPerson : { false, true }) {
+                auto* anim = a_actor->GetBiped(firstPerson).get();
+                if (!anim) continue;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    const RE::NiPointer<RE::NiAVObject>* slots[2] = {
+                        &anim->objects[bit].partClone,
+                        &anim->bufferedObjects[bit].partClone,
+                    };
+                    for (const auto* slot : slots) {
+                        if (!*slot) continue;
+                        ++filled;
+                        const void* key = slot->get();
+                        if (!g_heldClonePointers.insert(key).second) continue;
+                        if (g_heldClones.size() >= kMaxHeldClones) {
+                            g_heldClonePointers.erase(key);
+                            if (!g_heldCloneCapLogged) {
+                                g_heldCloneCapLogged = true;
+                                LOG(warn, "Hold: the reference cap ({} clones) is reached; further clones are left to the engine.", kMaxHeldClones);
+                            }
+                            continue;
+                        }
+                        // The copy is the point of the probe: it is a NiPointer, so this is
+                        // one more reference on the node and the teardown cannot free it.
+                        g_heldClones.push_back(*slot);
+                        ++added;
+                    }
+                }
+            }
+            LOG(debug, "Hold: rebuild #{} {:08X} kept {} new clone reference(s), {} clone(s) read, {} held in total.", a_seq, actor, added, filled, g_heldClones.size());
+        }
+
         void ForgetActor(RE::FormID a_actor) {
             ForgetSiteHookHit(a_actor);
             std::lock_guard lock(g_appliedMaskMutex);

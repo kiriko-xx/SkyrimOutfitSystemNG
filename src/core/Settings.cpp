@@ -112,6 +112,7 @@ namespace SOS
 			menuRebuildGapMs = 5000;
 		}
 		pureEngineRebuild = ini.GetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
+		keepBipedRefs = ini.GetBoolValue("Debug", "KeepBipedRefs", keepBipedRefs);
 
 		compatAdvancedNudityDetection = ini.GetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		compatProceduralArmorDamage = ini.GetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
@@ -245,6 +246,7 @@ namespace SOS
 		ini.SetLongValue("Debug", "RebuildGapMs", rebuildGapMs);
 		ini.SetLongValue("Debug", "MenuRebuildGapMs", menuRebuildGapMs);
 		ini.SetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
+		ini.SetBoolValue("Debug", "KeepBipedRefs", keepBipedRefs);
 		ini.SetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		ini.SetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		ini.SetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);

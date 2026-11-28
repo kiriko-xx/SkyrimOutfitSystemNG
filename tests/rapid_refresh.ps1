@@ -173,10 +173,40 @@ if (($patches -split 'SOS::Settings::Get\(\).pureEngineRebuild').Count - 1 -lt 2
     $failures++
 }
 
+# 4d) 1.5.100: the 1.5.99 rounds ruled the rebuilds out (1888 substitutions-free rebuilds at
+# 1 ms average, game alive; the rounds that replace geometry die after 300-686 of them), so the
+# remaining question is who still points at a node a later rebuild freed. The probe holds a
+# reference to every clone the rebuild left in either biped, so the teardown cannot free it:
+# still crashing means the freed node is not a biped part, and not crashing confirms the use
+# after free and moves the work to the holder.
+Assert-Contains $settingsH 'bool keepBipedRefs{ false };' 'the clone-hold probe is off by default'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "KeepBipedRefs", keepBipedRefs)' 'the probe is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "KeepBipedRefs", keepBipedRefs)' 'the probe is written back to the ini'
+Assert-Contains $patchesHpp 'void HoldBipedRefs(RE::Actor* a_actor, unsigned a_seq);' 'the hold probe is declared where the hooks live'
+$hold = Get-Block $patches 'void HoldBipedRefs(RE::Actor* a_actor, unsigned a_seq) {' 'void ForgetActor(RE::FormID a_actor) {'
+Assert-Contains $hold 'if (!SOS::Settings::Get().keepBipedRefs) return;' 'the hold probe does nothing unless asked'
+Assert-Contains $hold '&anim->objects[bit].partClone,' 'the display set clones are held'
+Assert-Contains $hold '&anim->bufferedObjects[bit].partClone,' 'the buffered (first person) clones are held too'
+Assert-Contains $hold 'g_heldClones.push_back(*slot);' 'the copy is what keeps the node alive'
+Assert-Contains $hold 'kept {} new clone reference(s)' 'the hold probe is visible in the log'
+$holdCallAt = $features.IndexOf('Hooking::CustomSkinPlayer::HoldBipedRefs(a_actor, static_cast<unsigned>(seq));')
+if ($holdCallAt -lt 0) {
+    Write-Output 'FAIL the rebuild never runs the hold probe'
+    $failures++
+} elseif ($holdCallAt -lt $auditCallAt) {
+    Write-Output 'FAIL the hold probe has to run after the audit'
+    $failures++
+}
+$holdAfterApplyAt = $features.IndexOf('::OutfitSystem::refreshArmorFor(a_actor);')
+if ($holdCallAt -lt $holdAfterApplyAt) {
+    Write-Output 'FAIL the hold probe has to run after the rebuild it is probing'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 99) {
-    Write-Output 'FAIL the version is below 1.5.99'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 100) {
+    Write-Output 'FAIL the version is below 1.5.100'
     $failures++
 }
 

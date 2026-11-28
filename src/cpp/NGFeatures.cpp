@@ -199,6 +199,9 @@ namespace SOS::Features
 		// 1.5.98: read the biped back while it is still hot, so the log says what the
 		// rebuild left behind (see AuditBipeds in Patches.hpp). Read-only.
 		Hooking::CustomSkinPlayer::AuditBipeds(a_actor, static_cast<unsigned>(seq));
+		// 1.5.100: with [Debug] KeepBipedRefs set, hold a reference to every clone this
+		// rebuild left behind so the next teardown cannot free it (see HoldBipedRefs).
+		Hooking::CustomSkinPlayer::HoldBipedRefs(a_actor, static_cast<unsigned>(seq));
 		const auto endedMs = NowMs();
 		g_rebuildEndMs.store(endedMs, std::memory_order_relaxed);
 		SKSE::log::debug("Custom: engine rebuild #{} finished for {:08X} after {} ms.", seq, a_actor->GetFormID(), endedMs - startedMs);
