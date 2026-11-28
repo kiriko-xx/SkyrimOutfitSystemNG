@@ -273,10 +273,28 @@ if ($settleAt -lt 0) {
     $failures++
 }
 
+# 4h) 1.5.105: every other variable has been measured, so the footprint around each rebuild is
+# printed. A rebuild that replaces no geometry costs 1-3 ms and never crashed (1888 / 2035 / 2700
+# of them); one that swaps a model costs 96-450 ms and crashed after 61-809. If a leak is what
+# accumulates, "+ this rebuild" stays positive and "since #1" climbs with the rebuild number.
+Assert-Contains $features 'struct MemoryFootprint' 'the per-rebuild footprint is measured, not guessed'
+Assert-Contains $features 'K32GetProcessMemoryInfo' 'the footprint comes from the process counters'
+Assert-Contains $features 'private {:.1f} MB ({:+.1f} MB this rebuild, {:+.1f} MB since #1)' 'the rebuild cost and the memory it kept are printed together'
+Assert-Contains $features 'PROCESS_MEMORY_COUNTERS_EX counters{};' 'private commit is read, not only the working set'
+$memoryAt = $features.IndexOf('const auto memory = ReadMemoryFootprint();')
+$finishedAt = $features.IndexOf('after {} ms.", seq, a_actor->GetFormID(), endedMs - startedMs);')
+if ($memoryAt -lt 0) {
+    Write-Output 'FAIL the rebuild never reports its footprint'
+    $failures++
+} elseif ($finishedAt -lt 0 -or $memoryAt -lt $finishedAt) {
+    Write-Output 'FAIL the footprint has to be read after the rebuild returned'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 104) {
-    Write-Output 'FAIL the version is below 1.5.104'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 105) {
+    Write-Output 'FAIL the version is below 1.5.105'
     $failures++
 }
 

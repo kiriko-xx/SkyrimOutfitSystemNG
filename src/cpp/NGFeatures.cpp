@@ -25,6 +25,7 @@
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 #include <Windows.h>
+#include <psapi.h>
 
 namespace SOS::Features
 {
@@ -68,6 +69,44 @@ namespace SOS::Features
 			using namespace std::chrono;
 			return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 		}
+
+		// 1.5.105: the only number the crash investigation was missing. Every other
+		// hypothesis about the burst crash (frame position, thread, clone ownership,
+		// reader lifetime, press rate) has been measured and ruled out; what is left is
+		// that a rebuild which replaces real geometry allocates something the engine
+		// never gives back, and the report that the process was 13-14 GB after a long
+		// burst is consistent with that. A rebuild that replaces nothing costs 1-3 ms
+		// (pure engine rebuild 1888x, empty outfits 2035x, same piece 2700x, none of
+		// them ever crashed); a rebuild that swaps a model costs 96-450 ms and crashes
+		// after 61-809 of them. Cost per rebuild and crash distance point at the same
+		// variable, so this line prints the process footprint around every rebuild:
+		// a leak shows up as a positive "+this rebuild" that never comes back down.
+		struct MemoryFootprint
+		{
+			bool valid{ false };
+			unsigned long long privateBytes{ 0 };
+			unsigned long long workingSet{ 0 };
+			unsigned long long peakPrivate{ 0 };
+		};
+
+		MemoryFootprint ReadMemoryFootprint()
+		{
+			MemoryFootprint out;
+			PROCESS_MEMORY_COUNTERS_EX counters{};
+			counters.cb = sizeof(counters);
+			// K32GetProcessMemoryInfo lives in kernel32, so no psapi.lib is needed.
+			if (K32GetProcessMemoryInfo(GetCurrentProcess(),
+					reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
+				out.valid = true;
+				out.privateBytes = counters.PrivateUsage;
+				out.workingSet = counters.WorkingSetSize;
+				out.peakPrivate = counters.PeakPagefileUsage;
+			}
+			return out;
+		}
+
+		unsigned long long g_firstPrivateBytes{ 0 };
+		unsigned long long g_lastPrivateBytes{ 0 };
 
 		// 1.5.96: the menu windows are drawn on the render thread, while an engine rebuild
 		// tears down the biped the renderer is walking. Rebuilding from there is what the
@@ -207,6 +246,23 @@ namespace SOS::Features
 		const auto endedMs = NowMs();
 		g_rebuildEndMs.store(endedMs, std::memory_order_relaxed);
 		SKSE::log::debug("Custom: engine rebuild #{} finished for {:08X} after {} ms.", seq, a_actor->GetFormID(), endedMs - startedMs);
+		// 1.5.105: footprint right after the rebuild returned, so the cost of one
+		// rebuild and the memory it kept are printed side by side. "+ this rebuild" is
+		// the interesting column: a number that stays positive while the game runs is
+		// the leak, a number that returns to ~0 is allocation churn the engine frees.
+		const auto memory = ReadMemoryFootprint();
+		if (memory.valid) {
+			constexpr double kMb = 1024.0 * 1024.0;
+			const auto first = g_firstPrivateBytes != 0 ? g_firstPrivateBytes : (g_firstPrivateBytes = memory.privateBytes);
+			const auto previous = g_lastPrivateBytes != 0 ? g_lastPrivateBytes : memory.privateBytes;
+			g_lastPrivateBytes = memory.privateBytes;
+			const auto thisRebuild = static_cast<double>(static_cast<long long>(memory.privateBytes) - static_cast<long long>(previous)) / kMb;
+			const auto sinceFirst = static_cast<double>(static_cast<long long>(memory.privateBytes) - static_cast<long long>(first)) / kMb;
+			SKSE::log::debug(
+				"Memory: rebuild #{} {:08X} private {:.1f} MB ({:+.1f} MB this rebuild, {:+.1f} MB since #1), working set {:.1f} MB, peak private {:.1f} MB.",
+				seq, a_actor->GetFormID(), static_cast<double>(memory.privateBytes) / kMb, thisRebuild, sinceFirst,
+				static_cast<double>(memory.workingSet) / kMb, static_cast<double>(memory.peakPrivate) / kMb);
+		}
 	}
 
 	namespace
