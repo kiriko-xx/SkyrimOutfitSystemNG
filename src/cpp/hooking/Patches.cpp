@@ -24,6 +24,8 @@
 #include "bindings.h"
 #include "core/Settings.h"
 
+#include "RE/N/NiNode.h"
+
 #include <SKSE/SKSE.h>
 
 namespace Hooking {
@@ -485,6 +487,133 @@ namespace Hooking {
             const auto events = ++g_probeEvents;
             if (events % 500 == 0) {
                 LOG(debug, "Probe: {} piece(s) replaced so far; {} slot(s) were already built by the engine, {} were empty.", events, g_probeBuiltSlots.load(), g_probeEmptySlots.load());
+            }
+        }
+
+        // 1.5.107 probe. 1.5.106 showed which slots the illusion takes over: the skin
+        // pieces the engine built for them, never the worn armour (ShouldOverride keeps
+        // that one out of the pass). It also showed the pass that builds them has already
+        // returned when CustomOne runs, so this replaces geometry after the fact rather
+        // than re-entering the pass. What is still open is what becomes of the displaced
+        // geometry: 1.5.100 held every clone forever and stopped the crash at 13 GB and
+        // 99 s per rebuild, so freed geometry is what the engine later walks into. This
+        // probe records, for each displaced clone, its reference count before and after
+        // the replacement and whether a node tree still reaches it - which separates
+        // "released while the tree still points at it" (detach first, then release) from
+        // "still owned but a consumer kept a stale copy" (refresh the consumers).
+        struct SlotOwnerSnapshot {
+            const RE::TESObjectARMO* armor{ nullptr };
+            const RE::NiAVObject*    clone[32]{};
+            std::uint32_t            ref[32]{};
+            bool                     inTree[32]{};
+            std::uint32_t            bits{ 0 };
+        };
+
+        constexpr int           kOwnerStackDepth = 8;
+        constexpr int           kOwnerWalkDepth = 24;
+        constexpr std::uint32_t kOwnerWalkBudget = 8192;
+
+        // The skinning pass is not re-entered from here (g_attachDepth keeps the hook
+        // quiet for our own calls), but CustomOne can be reached again through a nested
+        // model, so the snapshots are a small stack rather than one slot.
+        thread_local SlotOwnerSnapshot t_ownerStack[kOwnerStackDepth];
+        thread_local int               t_ownerDepth = 0;
+
+        std::atomic<unsigned long long> g_ownerPieces{ 0 };
+        std::atomic<unsigned long long> g_ownerDisplaced{ 0 };
+        std::atomic<unsigned long long> g_ownerReleased{ 0 };
+        std::atomic<unsigned long long> g_ownerStillInTree{ 0 };
+        std::atomic<unsigned long long> g_ownerOutsideTree{ 0 };
+
+        // Addresses only: a displaced clone may already be freed when this runs, so no
+        // target is dereferenced. One walk marks every look-up for the piece, because
+        // walking per slot would traverse the same skeleton once per slot.
+        void MarkReachableInTree(const RE::NiAVObject* a_object, const RE::NiAVObject* const* a_targets, bool* a_found, std::uint32_t& a_budget, int a_depth) {
+            if (!a_object || a_depth > kOwnerWalkDepth || a_budget == 0) return;
+            --a_budget;
+            for (std::uint32_t slot = 0; slot < 32; ++slot) {
+                if (a_targets[slot] == a_object) a_found[slot] = true;
+            }
+            // AsNode is not const, and the object is only walked, never changed.
+            auto* node = const_cast<RE::NiAVObject*>(a_object)->AsNode();
+            if (!node) return;
+            for (const auto& child : node->GetChildren()) {
+                MarkReachableInTree(child.get(), a_targets, a_found, a_budget, a_depth + 1);
+            }
+        }
+
+        // Both roots: the pieces are reachable from the actor's 3D, and anim->root is the
+        // node the biped owns. Searching only one would report a survivor as gone.
+        void MarkReachable(const RE::NiAVObject* a_actorRoot, const RE::NiAVObject* a_bipedRoot, const RE::NiAVObject* const* a_targets, bool* a_found) {
+            std::uint32_t budget = kOwnerWalkBudget;
+            MarkReachableInTree(a_actorRoot, a_targets, a_found, budget, 0);
+            budget = kOwnerWalkBudget;
+            MarkReachableInTree(a_bipedRoot, a_targets, a_found, budget, 0);
+        }
+
+        void ProbeSlotOwnershipBefore(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor) {
+            if (t_ownerDepth >= kOwnerStackDepth) return;
+            auto* anim = ModelBiped(a_actor, a_model);
+            if (!anim || !a_actor || !a_armor) return;
+            auto& snapshot = t_ownerStack[t_ownerDepth++];
+            snapshot = SlotOwnerSnapshot{};
+            snapshot.armor = a_armor;
+            const auto mask = a_armor->GetSlotMask().underlying();
+            const RE::NiAVObject* targets[32]{};
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                if ((mask & (1u << bit)) == 0) continue;
+                const auto* clone = anim->objects[bit].partClone.get();
+                if (!clone) continue;
+                snapshot.clone[bit] = clone;
+                snapshot.ref[bit] = clone->GetRefCount();
+                snapshot.bits |= (1u << bit);
+                targets[bit] = clone;
+            }
+            if (snapshot.bits == 0) return;
+            bool found[32]{};
+            MarkReachable(a_actor->Get3D(), anim->root, targets, found);
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                if (snapshot.clone[bit]) snapshot.inTree[bit] = found[bit];
+            }
+        }
+
+        void ProbeSlotOwnershipAfter(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor) {
+            if (t_ownerDepth == 0) return;
+            auto snapshot = t_ownerStack[--t_ownerDepth];
+            if (snapshot.armor != a_armor || snapshot.bits == 0) return;
+            auto* anim = ModelBiped(a_actor, a_model);
+            if (!anim || !a_actor) return;
+            const RE::NiAVObject* targets[32]{};
+            bool                  displaced[32]{};
+            bool                  replaced[32]{};
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                if ((snapshot.bits & (1u << bit)) == 0) continue;
+                targets[bit] = snapshot.clone[bit];
+                const auto* current = anim->objects[bit].partClone.get();
+                if (current == snapshot.clone[bit]) continue;
+                displaced[bit] = true;
+                replaced[bit] = current != nullptr;
+            }
+            bool found[32]{};
+            MarkReachable(a_actor->Get3D(), anim->root, targets, found);
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                if (!displaced[bit]) continue;
+                const auto* old = snapshot.clone[bit];
+                // A freed object is exactly what this probe is for: the header word at
+                // +0x08 still reads, and the answer is whether the count fell to zero.
+                const auto after = old->GetRefCount();
+                LOG(debug, "Owner: {:08X} slot {:02} displaced clone 0x{:X}: ref {} -> {}, in a node tree {} -> {}, a replacement {}.",
+                    a_armor->GetFormID(), bit, reinterpret_cast<std::uintptr_t>(old), snapshot.ref[bit], after,
+                    snapshot.inTree[bit] ? 1 : 0, found[bit] ? 1 : 0, replaced[bit] ? 1 : 0);
+                ++g_ownerDisplaced;
+                if (after == 0) ++g_ownerReleased;
+                if (found[bit]) ++g_ownerStillInTree;
+                if (after != 0 && !found[bit]) ++g_ownerOutsideTree;
+            }
+            const auto pieces = ++g_ownerPieces;
+            if (pieces % 500 == 0) {
+                LOG(debug, "Owner: {} piece(s) so far displaced {} clone(s); {} dropped to ref count 0, {} were still in a node tree, {} outlived the tree.",
+                    pieces, g_ownerDisplaced.load(), g_ownerReleased.load(), g_ownerStillInTree.load(), g_ownerOutsideTree.load());
             }
         }
 
@@ -951,7 +1080,9 @@ namespace Hooking {
                 // is most head pieces. What landed in the biped is read back instead.
                 HoldReplacedClones(actor, armor);
                 ProbePreoccupancy(actor, actorWeightModel, armor, wornBySlot);
+                ProbeSlotOwnershipBefore(actor, actorWeightModel, armor);
                 RE::TESObjectARMOAugments::ApplyArmorAddon(armor, race, actorWeightModel, isFemale);
+                ProbeSlotOwnershipAfter(actor, actorWeightModel, armor);
                 auto* anim = ModelBiped(actor, actorWeightModel);
                 const auto mask = armor->GetSlotMask().underlying();
                 const auto staged = StagedSlots(anim, armor);

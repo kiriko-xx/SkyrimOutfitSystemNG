@@ -311,10 +311,35 @@ if ($probeAt -lt 0) {
     $failures++
 }
 
+# 4j) 1.5.107: 1.5.106 showed the slots taken over are the skin pieces the engine built and that
+# the pass has already returned, so the replacement happens after the fact. What is still open is
+# the fate of the displaced clone: 1.5.100 held every one of them and stopped the crash, so this
+# probe reads the reference count before and after the replacement and asks whether a node tree
+# still reaches it. Detach-then-release and refresh-the-consumers are different fixes.
+Assert-Contains $patches 'void ProbeSlotOwnershipBefore(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor)' 'the displaced clone is identified before the illusion replaces it'
+Assert-Contains $patches 'void ProbeSlotOwnershipAfter(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor)' 'the displaced clone is read back after the replacement'
+Assert-Contains $patches 'snapshot.ref[bit] = clone->GetRefCount();' 'the probe reads the reference count the engine gave the clone'
+Assert-Contains $patches 'displaced clone 0x{:X}: ref {} -> {}' 'the probe reports whether the count fell to zero'
+Assert-Contains $patches 'if (after == 0) ++g_ownerReleased;' 'the probe counts the clones that were released'
+Assert-Contains $patches 'if (found[bit]) ++g_ownerStillInTree;' 'the probe counts the clones a node tree still reaches'
+Assert-Contains $patches 'outlived the tree.' 'the probe totals the run'
+$ownerBeforeAt = $patches.IndexOf('ProbeSlotOwnershipBefore(actor, actorWeightModel, armor);')
+$ownerAfterAt = $patches.IndexOf('ProbeSlotOwnershipAfter(actor, actorWeightModel, armor);')
+if ($ownerBeforeAt -lt 0) {
+    Write-Output 'FAIL the illusion replaces a clone without recording it first'
+    $failures++
+} elseif ($applyAt -lt 0 -or $ownerBeforeAt -gt $applyAt) {
+    Write-Output 'FAIL the displaced clone has to be recorded before ApplyArmorAddon runs'
+    $failures++
+} elseif ($ownerAfterAt -lt 0 -or $ownerAfterAt -lt $applyAt) {
+    Write-Output 'FAIL the reference count has to be read back after ApplyArmorAddon returned'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 106) {
-    Write-Output 'FAIL the version is below 1.5.106'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 107) {
+    Write-Output 'FAIL the version is below 1.5.107'
     $failures++
 }
 
