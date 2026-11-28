@@ -228,10 +228,31 @@ if ($replacedCallAt -lt 0) {
     $failures++
 }
 
+# 4f) 1.5.103: the crash that survived 1.5.102 is in the teardown of the very clones the attach
+# creates. So the attach's own output is held for the window as well, which keeps the next
+# rebuild from destroying a node a reader may still be walking.
+Assert-Contains $patchesHpp 'void HoldAttachedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor);' 'the attached-clone hold is declared where the hooks live'
+$attached = Get-Block $patches 'void HoldAttachedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor) {' 'void ForgetActor(RE::FormID a_actor) {'
+Assert-Contains $attached 'if (g_displacedBatches.empty()) return;' 'the attached hold only acts while a rebuild is holding'
+Assert-Contains $attached 'const auto mask = a_armor->GetSlotMask().underlying();' 'only the slots the piece occupies are taken'
+Assert-Contains $attached 'if (!g_displacedHeld.insert(slot->get()).second) continue;' 'a clone is held once, not once per rebuild'
+Assert-Contains $attached 'g_displacedBatches.back().clones.push_back(*slot);' 'the attached clone joins the batch that is already alive'
+Assert-Contains $attached 'TrimDisplacedToCap();' 'the attached hold obeys the same cap'
+Assert-Contains $attached 'kept {} clone(s) the pass just attached for {:08X}.' 'an attached hold is visible in the log'
+$attachedCallAt = $patches.IndexOf('HoldAttachedClones(actor, armor);')
+$slotLogAt = $patches.IndexOf('LogSlotState(actor, actorWeightModel, armor, bit);')
+if ($attachedCallAt -lt 0) {
+    Write-Output 'FAIL the attach never holds the clone it just created'
+    $failures++
+} elseif ($slotLogAt -lt 0 -or $attachedCallAt -lt $slotLogAt) {
+    Write-Output 'FAIL the attached clone can only be held after the attach ran'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 102) {
-    Write-Output 'FAIL the version is below 1.5.102'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 103) {
+    Write-Output 'FAIL the version is below 1.5.103'
     $failures++
 }
 

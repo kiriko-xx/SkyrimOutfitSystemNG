@@ -108,6 +108,11 @@ namespace Hooking {
         // attach is about to write over - to the same bounded batch. Grep the log for
         // "about to replace".
         void HoldReplacedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor);
+
+        // 1.5.103 probe, main thread only, called right after a piece was attached. Holds the
+        // clone the attach just created, so the teardown of the next rebuild cannot destroy a
+        // node a reader is still walking. Same bounded batch as the two sets above.
+        void HoldAttachedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor);
     }
 
     namespace FixEquipConflictCheck {

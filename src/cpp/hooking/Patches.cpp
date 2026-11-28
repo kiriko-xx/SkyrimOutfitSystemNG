@@ -928,6 +928,7 @@ namespace Hooking {
                     if ((mask & (1u << bit)) == 0) continue;
                     LogSlotState(actor, actorWeightModel, armor, bit);
                 }
+                HoldAttachedClones(actor, armor);
             }
             CheckIllusionHealth();
 
@@ -1232,6 +1233,40 @@ namespace Hooking {
             if (kept == 0) return;
             TrimDisplacedToCap();
             LOG(debug, "Hold: kept {} clone(s) the pass was about to replace for {:08X}.", kept, a_armor->GetFormID());
+        }
+
+        // 1.5.103 probe. The attach that just ran created a clone, and the next rebuild's
+        // teardown destroys it. That destruction is where the two 1.5.102 crashes landed
+        // (tbbmalloc freeing a block whose owner is not that pool, and the pending-release
+        // queue draining an entry whose object is already gone). Holding the clone for the
+        // window keeps the teardown from destroying it while a reader may still hold it.
+        void HoldAttachedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor) {
+            if (!a_actor || !a_armor) return;
+            if (g_displacedBatches.empty()) return;
+            const auto mask = a_armor->GetSlotMask().underlying();
+            if (mask == 0) return;
+            std::size_t kept = 0;
+            for (const bool firstPerson : { false, true }) {
+                auto* anim = a_actor->GetBiped(firstPerson).get();
+                if (!anim) continue;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    if ((mask & (1u << bit)) == 0) continue;
+                    const RE::NiPointer<RE::NiAVObject>* slots[2] = {
+                        &anim->objects[bit].partClone,
+                        &anim->bufferedObjects[bit].partClone,
+                    };
+                    for (const auto* slot : slots) {
+                        if (!*slot) continue;
+                        if (!g_displacedHeld.insert(slot->get()).second) continue;
+                        g_displacedBatches.back().clones.push_back(*slot);
+                        ++g_displacedTotal;
+                        ++kept;
+                    }
+                }
+            }
+            if (kept == 0) return;
+            TrimDisplacedToCap();
+            LOG(debug, "Hold: kept {} clone(s) the pass just attached for {:08X}.", kept, a_armor->GetFormID());
         }
 
         void ForgetActor(RE::FormID a_actor) {
