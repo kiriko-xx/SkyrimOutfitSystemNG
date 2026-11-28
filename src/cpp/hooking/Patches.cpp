@@ -910,6 +910,7 @@ namespace Hooking {
                 // function does not even write it, and on every runtime it is false for a
                 // piece whose armatures cover fewer slots than the ARMO advertises - which
                 // is most head pieces. What landed in the biped is read back instead.
+                HoldReplacedClones(actor, armor);
                 RE::TESObjectARMOAugments::ApplyArmorAddon(armor, race, actorWeightModel, isFemale);
                 auto* anim = ModelBiped(actor, actorWeightModel);
                 const auto mask = armor->GetSlotMask().underlying();
@@ -1105,6 +1106,9 @@ namespace Hooking {
             // Oldest first; only the game thread touches these.
             std::vector<DisplacedBatch> g_displacedBatches;
             std::size_t g_displacedTotal = 0;
+            // Every clone a batch currently holds, so a slot captured twice in one rebuild
+            // does not take a second reference to the same node.
+            std::unordered_set<const void*> g_displacedHeld;
             // A window that misbehaves must not turn into the 1.5.100 leak again.
             constexpr std::size_t kMaxDisplacedClones = 1024;
             bool g_displacedCapLogged = false;
@@ -1117,8 +1121,23 @@ namespace Hooking {
 
             void DropOldestDisplacedBatch() {
                 if (g_displacedBatches.empty()) return;
+                for (const auto& clone : g_displacedBatches.front().clones) {
+                    g_displacedHeld.erase(clone.get());
+                }
                 g_displacedTotal -= g_displacedBatches.front().clones.size();
                 g_displacedBatches.erase(g_displacedBatches.begin());
+            }
+
+            // Drops the oldest batches until the total fits the cap. The batch the caller is
+            // still appending to is never the one dropped, so its reference stays valid.
+            void TrimDisplacedToCap() {
+                while (g_displacedBatches.size() > 1 && g_displacedTotal > kMaxDisplacedClones) {
+                    if (!g_displacedCapLogged) {
+                        g_displacedCapLogged = true;
+                        LOG(warn, "Hold: the reference cap ({} clones) is reached; the oldest batch is released early.", kMaxDisplacedClones);
+                    }
+                    DropOldestDisplacedBatch();
+                }
             }
         }
 
@@ -1158,6 +1177,7 @@ namespace Hooking {
                     for (const auto* slot : slots) {
                         if (!*slot) continue;
                         if (!seen.insert(slot->get()).second) continue;
+                        g_displacedHeld.insert(slot->get());
                         // The copy is the point of the probe: it is a NiPointer, so the node
                         // survives the teardown that is about to run and cannot be recycled
                         // under a reader that still points at it.
@@ -1176,6 +1196,42 @@ namespace Hooking {
             const auto kept = batch.clones.size();
             g_displacedBatches.push_back(std::move(batch));
             LOG(debug, "Hold: rebuild #{} {:08X} kept {} displaced clone reference(s) for {} ms; {} held in {} batch(es).", a_seq, a_actor->GetFormID(), kept, window, g_displacedTotal, g_displacedBatches.size());
+        }
+
+        // 1.5.102 probe. The batch above is the biped as it stood before the rebuild, and the
+        // crash is inside the rebuild itself: the attach that runs there writes over whatever
+        // the slot already holds, and that model is a node SMP's merged skeleton may still
+        // point at. Holding the pre-rebuild set cannot cover it, because it is created after
+        // that snapshot. This takes the slots of one piece as the pass is about to attach it,
+        // so the node the attach displaces is alive for as long as anything might read it.
+        void HoldReplacedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor) {
+            if (!a_actor || !a_armor) return;
+            // Nothing is held unless a rebuild opened a batch (HoldDisplacedMs > 0).
+            if (g_displacedBatches.empty()) return;
+            const auto mask = a_armor->GetSlotMask().underlying();
+            if (mask == 0) return;
+            std::size_t kept = 0;
+            for (const bool firstPerson : { false, true }) {
+                auto* anim = a_actor->GetBiped(firstPerson).get();
+                if (!anim) continue;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    if ((mask & (1u << bit)) == 0) continue;
+                    const RE::NiPointer<RE::NiAVObject>* slots[2] = {
+                        &anim->objects[bit].partClone,
+                        &anim->bufferedObjects[bit].partClone,
+                    };
+                    for (const auto* slot : slots) {
+                        if (!*slot) continue;
+                        if (!g_displacedHeld.insert(slot->get()).second) continue;
+                        g_displacedBatches.back().clones.push_back(*slot);
+                        ++g_displacedTotal;
+                        ++kept;
+                    }
+                }
+            }
+            if (kept == 0) return;
+            TrimDisplacedToCap();
+            LOG(debug, "Hold: kept {} clone(s) the pass was about to replace for {:08X}.", kept, a_armor->GetFormID());
         }
 
         void ForgetActor(RE::FormID a_actor) {

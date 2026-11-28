@@ -100,6 +100,14 @@ namespace Hooking {
         // memory. The batch is released afterwards, so the hold stays bounded. Off in
         // normal use; grep the log for "Hold:".
         void HoldDisplacedClones(RE::Actor* a_actor, unsigned a_seq);
+
+        // 1.5.102 probe, main thread only. The displaced set taken above is the biped as it
+        // stands before the rebuild; the crash happens inside the rebuild, on the nodes this
+        // pass itself replaces. Called right before each ApplyArmorAddon with the piece about
+        // to be attached, this adds whatever that piece's slots hold right now - the clone the
+        // attach is about to write over - to the same bounded batch. Grep the log for
+        // "about to replace".
+        void HoldReplacedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor);
     }
 
     namespace FixEquipConflictCheck {

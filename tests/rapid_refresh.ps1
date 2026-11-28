@@ -204,10 +204,34 @@ if ($holdCallAt -lt 0) {
     $failures++
 }
 
+# 4e) 1.5.102: the displaced set is the biped as it stood *before* the rebuild, but the crash is
+# inside the rebuild: the attach writes over the model the slot holds at that moment, and that
+# node belongs to the merged skeleton SMP is walking in the same pass. So the piece about to be
+# attached has its current slots held too, in the same bounded batch.
+Assert-Contains $patchesHpp 'void HoldReplacedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor);' 'the replaced-clone hold is declared where the hooks live'
+$replaced = Get-Block $patches 'void HoldReplacedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor) {' 'void ForgetActor(RE::FormID a_actor) {'
+Assert-Contains $replaced 'if (g_displacedBatches.empty()) return;' 'the replacement hold only acts while a rebuild is holding'
+Assert-Contains $replaced 'const auto mask = a_armor->GetSlotMask().underlying();' 'only the slots the piece occupies are taken'
+Assert-Contains $replaced 'g_displacedBatches.back().clones.push_back(*slot);' 'the replaced clone joins the batch that is already alive'
+Assert-Contains $replaced '&anim->objects[bit].partClone,' 'the display set clone of the slot is taken'
+Assert-Contains $replaced '&anim->bufferedObjects[bit].partClone,' 'the buffered (first person) clone of the slot is taken too'
+Assert-Contains $replaced 'TrimDisplacedToCap();' 'the replacement hold obeys the same cap'
+Assert-Contains $replaced 'kept {} clone(s) the pass was about to replace for {:08X}.' 'a replacement hold is visible in the log'
+Assert-Contains $patches 'g_displacedHeld.erase(clone.get());' 'a released batch forgets its clones, so a later rebuild can hold them again'
+$replacedCallAt = $patches.IndexOf('HoldReplacedClones(actor, armor);')
+$attachAt = $patches.IndexOf('RE::TESObjectARMOAugments::ApplyArmorAddon(armor, race, actorWeightModel, isFemale);')
+if ($replacedCallAt -lt 0) {
+    Write-Output 'FAIL the attach never holds the clone it replaces'
+    $failures++
+} elseif ($attachAt -lt 0 -or $replacedCallAt -gt $attachAt) {
+    Write-Output 'FAIL the clone has to be held before the attach replaces it'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 101) {
-    Write-Output 'FAIL the version is below 1.5.101'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 102) {
+    Write-Output 'FAIL the version is below 1.5.102'
     $failures++
 }
 
