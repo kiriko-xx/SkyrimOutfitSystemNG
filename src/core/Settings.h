@@ -96,6 +96,19 @@ namespace SOS
 		// this plugin attaches" as the source of the crash. Off in normal use.
 		bool pureEngineRebuild{ false };
 
+		// [Debug] - 1.5.110 bisect. Every build from 1.5.95 to 1.5.109 still crashes:
+		// holding the clones (1.5.100/1.5.108), unlinking them (1.5.109) and turning
+		// SMP off changed the crash site but never the crash, so the damaged object is
+		// neither a clone nor the tree edge above it. What every surviving run has in
+		// common is a pass that both hides real armour and attaches a clone, while
+		// pureEngineRebuild (neither half) ran 1888 times without a scratch. These two
+		// switches split that pass so one run can say which half does the damage.
+		// SkipAttach keeps the hiding and attaches nothing, which leaves the actor
+		// nude: measure only. SkipHide keeps the real armour and draws the clones over
+		// it. Both are off in normal use.
+		bool debugSkipAttach{ false };
+		bool debugSkipHide{ false };
+
 		// [Debug] - 1.5.101 probe. 1.5.100 held every clone a rebuild left behind,
 		// forever: the crash stopped for 165 rebuilds, but the game leaked one model
 		// set per rebuild (13 GB, then 14 GB) and a single rebuild stretched from

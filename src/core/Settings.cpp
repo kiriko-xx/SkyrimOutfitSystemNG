@@ -118,6 +118,8 @@ namespace SOS
 			menuSettleMs = 5000;
 		}
 		pureEngineRebuild = ini.GetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
+		debugSkipAttach = ini.GetBoolValue("Debug", "SkipAttach", debugSkipAttach);
+		debugSkipHide = ini.GetBoolValue("Debug", "SkipHide", debugSkipHide);
 		holdDisplacedMs = static_cast<int>(ini.GetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs));
 		if (holdDisplacedMs < 0) {
 			holdDisplacedMs = 0;
@@ -265,6 +267,8 @@ namespace SOS
 		ini.SetLongValue("Debug", "MenuRebuildGapMs", menuRebuildGapMs);
 		ini.SetLongValue("Debug", "MenuSettleMs", menuSettleMs);
 		ini.SetBoolValue("Debug", "PureEngineRebuild", pureEngineRebuild);
+		ini.SetBoolValue("Debug", "SkipAttach", debugSkipAttach);
+		ini.SetBoolValue("Debug", "SkipHide", debugSkipHide);
 		ini.SetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs);
 		ini.SetLongValue("Debug", "HoldRebuildRounds", holdRebuildRounds);
 		ini.SetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild);

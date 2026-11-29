@@ -388,10 +388,39 @@ if ($detachCallAt -lt 0) {
     $failures++
 }
 
+
+# 4m) 1.5.110: every lifetime probe has been closed - holding the clones, holding a window of
+# them, unlinking them, even running without SMP - and the crash always comes back at 300 to
+# 1100 passes. What no crashing run lacks is a pass that hides real armour and attaches a clone;
+# pureEngineRebuild (neither half) never crashed in 1888 passes. So the pass is split in half:
+# SkipHide keeps the real armour and draws the clones over it, SkipAttach hides and attaches
+# nothing (nude on purpose). Whichever half still crashes is the half to rewrite.
+Assert-Contains $settings 'bool debugSkipAttach{ false };' 'the attach half can be skipped for the bisect'
+Assert-Contains $settings 'bool debugSkipHide{ false };' 'the hiding half can be skipped for the bisect'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "SkipAttach", debugSkipAttach)' 'the attach switch is read from the ini'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "SkipHide", debugSkipHide)' 'the hiding switch is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "SkipAttach", debugSkipAttach)' 'the attach switch is written back'
+Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "SkipHide", debugSkipHide)' 'the hiding switch is written back'
+Assert-Contains $patches 'SkipAttach is on: the real armour is hidden and no piece is attached' 'the attach skip says so in the log'
+Assert-Contains $patches 'SkipHide is on: real armour is not hidden and the display set is drawn over it' 'the hiding skip says so in the log'
+Assert-Contains $patches 'if (SOS::Settings::Get().debugSkipAttach) break;' 'the attach loop really does nothing when skipped'
+Assert-Contains $patches 'if (SOS::Settings::Get().debugSkipAttach || SOS::Settings::Get().debugSkipHide) return;' 'the health fallback does not end the bisect run early'
+$skipHideAt = $patches.IndexOf('if (SOS::Settings::Get().debugSkipHide) {')
+$hideAt = $patches.IndexOf('return ShouldOverride(a_armor, actor);')
+if ($skipHideAt -lt 0 -or $hideAt -lt 0 -or $skipHideAt -gt $hideAt) {
+    Write-Output 'FAIL the hiding skip has to run before the piece is hidden'
+    $failures++
+}
+$skipAttachAt = $patches.IndexOf('if (SOS::Settings::Get().debugSkipAttach) break;')
+$applyAt = $patches.IndexOf('RE::TESObjectARMOAugments::ApplyArmorAddon(armor, race, actorWeightModel, isFemale);')
+if ($skipAttachAt -lt 0 -or $applyAt -lt 0 -or $skipAttachAt -gt $applyAt) {
+    Write-Output 'FAIL the attach skip has to run before a piece is applied'
+    $failures++
+}
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 109) {
-    Write-Output 'FAIL the version is below 1.5.109'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 110) {
+    Write-Output 'FAIL the version is below 1.5.110'
     $failures++
 }
 

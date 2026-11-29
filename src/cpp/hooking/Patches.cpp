@@ -279,6 +279,9 @@ namespace Hooking {
         // counts those passes separately and a working build never trips it.
         void CheckIllusionHealth() {
             if (g_brokenIllusionReported.load(std::memory_order_relaxed)) return;
+            // 1.5.110 bisect: both halves are asked for on purpose here, so the
+            // "hidden but nothing attached" fallback would end the run early.
+            if (SOS::Settings::Get().debugSkipAttach || SOS::Settings::Get().debugSkipHide) return;
             const auto hidden = g_hiddenPieces.load(std::memory_order_relaxed);
             if (hidden < kHiddenBeforeHealthCheck) return;
             if (g_attachedPieces.load(std::memory_order_relaxed) != 0) return;
@@ -1072,7 +1075,17 @@ namespace Hooking {
             // displayed piece, so refusals are judged against that.
             auto* const firstPersonBiped = actor->GetBiped(true).get();
 
+            if (SOS::Settings::Get().debugSkipAttach) {
+                // 1.5.110 bisect: hiding stays on and nothing is attached, so the actor
+                // is nude on purpose. One line per session, because a log from this
+                // build must never be read as a working one.
+                static std::atomic_bool reportedSkipAttach{ false };
+                if (!reportedSkipAttach.exchange(true, std::memory_order_relaxed)) {
+                    LOG(warn, "Custom: SkipAttach is on: the real armour is hidden and no piece is attached, so the actor stays nude. Bisect build, not a normal one.");
+                }
+            }
             for (const auto* armor : applySet) {
+                if (SOS::Settings::Get().debugSkipAttach) break;
                 if (!armor) continue;
                 // The return value is not a render signal (see StagedSlots): on AE the
                 // function does not even write it, and on every runtime it is false for a
@@ -1716,6 +1729,15 @@ namespace Hooking {
             using namespace CustomSkinPlayer;
             if (g_attachDepth > 0) return false;// the pieces being attached are not to be hidden
             if (!a_armor || !a_model) return false;
+            if (SOS::Settings::Get().debugSkipHide) {
+                // 1.5.110 bisect: real armour stays on the biped and the display set is
+                // drawn over it, so a run that crashes now blames the attaching half.
+                static std::atomic_bool reportedSkipHide{ false };
+                if (!reportedSkipHide.exchange(true, std::memory_order_relaxed)) {
+                    LOG(warn, "Custom: SkipHide is on: real armour is not hidden and the display set is drawn over it. Bisect build, not a normal one.");
+                }
+                return false;
+            }
             // Hiding is only allowed when the other half is in place as well: with the
             // display set missing the actor would be nude, so attachOnly hides nothing and
             // the outfit is drawn over the real armour instead.
