@@ -134,6 +134,14 @@ namespace SOS
 		}
 		detachBeforeRebuild = ini.GetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild);
 
+		cloneCache = ini.GetBoolValue("Debug", "CloneCache", cloneCache);
+		cloneCacheSize = static_cast<int>(ini.GetLongValue("Debug", "CloneCacheSize", cloneCacheSize));
+		if (cloneCacheSize < 16) {
+			cloneCacheSize = 16;
+		} else if (cloneCacheSize > 4096) {
+			cloneCacheSize = 4096;
+		}
+
 		compatAdvancedNudityDetection = ini.GetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		compatProceduralArmorDamage = ini.GetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		autoResetSmp = ini.GetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);
@@ -272,6 +280,9 @@ namespace SOS
 		ini.SetLongValue("Debug", "HoldDisplacedMs", holdDisplacedMs);
 		ini.SetLongValue("Debug", "HoldRebuildRounds", holdRebuildRounds);
 		ini.SetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild);
+
+		ini.SetBoolValue("Debug", "CloneCache", cloneCache);
+		ini.SetLongValue("Debug", "CloneCacheSize", cloneCacheSize);
 		ini.SetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		ini.SetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		ini.SetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);

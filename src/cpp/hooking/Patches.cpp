@@ -932,6 +932,164 @@ namespace Hooking {
             return result;
         }
 
+        // 1.5.111. The bisect closed every lifetime question the wrong way: nothing that
+        // only held, unlinked or delayed the clones changed the crash, but the two halves
+        // of the pass did. Hiding the real armour through 3549 rebuilds cost 8 ms a round
+        // and no memory; attaching a clone on every rebuild cost 205 ms and 34 MB a round
+        // and died at the 440th. A rebuild therefore only hurts when it makes the engine
+        // build the outfit's geometry again, and the geometry the previous round built is
+        // never given back. This cache keeps the clone a piece already got, keyed by
+        // armour and biped, and puts it back into the slots on the next switch instead of
+        // asking for a new one: nothing new is built, so nothing old is orphaned.
+        namespace {
+            struct CachedClone {
+                RE::NiPointer<RE::NiAVObject> clone;
+                RE::NiNode* parent{ nullptr };
+                RE::TESModel* part{ nullptr };
+                RE::TESObjectARMA* addon{ nullptr };
+                std::uint64_t lastUse{ 0 };
+            };
+
+            // Game thread only: the attach pass, the audit and the teardown all run there.
+            std::unordered_map<std::uint64_t, CachedClone> g_cloneCache;
+            std::uint64_t g_cloneCacheClock = 0;
+            std::atomic<unsigned long long> g_cloneCacheHits{ 0 };
+            std::atomic<unsigned long long> g_cloneCacheMisses{ 0 };
+
+            // A piece attached by a pass has no geometry at that moment (the clones only
+            // appear once the pass has returned), so the audit at the end of the rebuild
+            // is what reads them out of the finished biped.
+            struct PendingClone {
+                RE::FormID actor{ 0 };
+                RE::FormID armor{ 0 };
+                std::uint32_t mask{ 0 };
+                bool firstPerson{ false };
+            };
+            std::vector<PendingClone> g_pendingClones;
+
+            std::uint64_t CloneCacheKey(RE::FormID a_armor, bool a_firstPerson) {
+                return (static_cast<std::uint64_t>(a_armor) << 1) | (a_firstPerson ? 1u : 0u);
+            }
+
+            void TrimCloneCache() {
+                const int cap = std::clamp(SOS::Settings::Get().cloneCacheSize, 16, 4096);
+                while (static_cast<int>(g_cloneCache.size()) > cap) {
+                    auto oldest = g_cloneCache.begin();
+                    for (auto it = g_cloneCache.begin(); it != g_cloneCache.end(); ++it) {
+                        if (it->second.lastUse < oldest->second.lastUse) oldest = it;
+                    }
+                    g_cloneCache.erase(oldest);
+                }
+            }
+
+            // The node a clone hangs under lives in the actor's 3D, which survives a biped
+            // rebuild; a parent that no longer reaches the root means the tree it belonged
+            // to is gone and the geometry has to be built again.
+            bool StillUnderRoot(const RE::NiAVObject* a_node, const RE::NiAVObject* a_root) {
+                int depth = 0;
+                while (a_node && depth++ < 64) {
+                    if (a_node == a_root) return true;
+                    a_node = a_node->parent;
+                }
+                return false;
+            }
+        }
+
+        // Remembers the slots a pass attached, so the audit can cache what the engine
+        // built for them.
+        void RecordForCloneCache(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor, std::uint32_t a_mask, bool a_firstPerson) {
+            if (!a_actor || !a_armor || a_mask == 0) return;
+            if (!SOS::Settings::Get().cloneCache) return;
+            g_pendingClones.push_back(PendingClone{ a_actor->GetFormID(), a_armor->GetFormID(), a_mask, a_firstPerson });
+        }
+
+        void CacheAppliedClones(RE::Actor* a_actor, unsigned a_seq) {
+            if (!a_actor) return;
+            if (!SOS::Settings::Get().cloneCache) {
+                g_pendingClones.clear();
+                return;
+            }
+            const auto actor = a_actor->GetFormID();
+            std::size_t cached = 0;
+            for (const auto& entry : g_pendingClones) {
+                if (entry.actor != actor) continue;
+                auto* anim = a_actor->GetBiped(entry.firstPerson).get();
+                if (!anim) continue;
+                CachedClone record;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    if ((entry.mask & (1u << bit)) == 0) continue;
+                    const auto& slot = anim->objects[bit];
+                    if (!slot.partClone) continue;
+                    record.clone = slot.partClone;
+                    record.parent = slot.partClone->parent;
+                    record.part = slot.part;
+                    record.addon = slot.addon;
+                    break;
+                }
+                if (!record.clone) continue;
+                record.lastUse = ++g_cloneCacheClock;
+                g_cloneCache[CloneCacheKey(entry.armor, entry.firstPerson)] = std::move(record);
+                ++cached;
+            }
+            for (auto it = g_pendingClones.begin(); it != g_pendingClones.end();) {
+                if (it->actor == actor) {
+                    it = g_pendingClones.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            TrimCloneCache();
+            if (cached != 0) {
+                LOG(debug, "Reuse: rebuild #{} {:08X} cached {} piece clone(s); the cache holds {} clone(s).", a_seq, actor, cached, g_cloneCache.size());
+            }
+        }
+
+        // Puts a cached clone back into the slots a piece covers instead of letting the
+        // engine build the geometry again. False means nothing could be reused.
+        bool TryRelinkCachedClone(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor, bool a_firstPerson, std::uint32_t& a_relinked) {
+            a_relinked = 0;
+            if (!a_actor || !a_armor) return false;
+            if (!SOS::Settings::Get().cloneCache) return false;
+            const auto key = CloneCacheKey(a_armor->GetFormID(), a_firstPerson);
+            const auto found = g_cloneCache.find(key);
+            if (found == g_cloneCache.end()) {
+                g_cloneCacheMisses.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            auto* anim = ModelBiped(a_actor, a_model);
+            auto* root = a_actor->Get3D();
+            auto* clone = found->second.clone.get();
+            auto* parent = found->second.parent;
+            if (!anim || !root || !clone || !parent || !StillUnderRoot(parent, root)) {
+                g_cloneCache.erase(found);
+                g_cloneCacheMisses.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            const auto mask = a_armor->GetSlotMask().underlying();
+            std::uint32_t relinked = 0;
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                if ((mask & (1u << bit)) == 0) continue;
+                auto& slot = anim->objects[bit];
+                if (slot.partClone) continue;
+                slot.item = const_cast<RE::TESForm*>(static_cast<const RE::TESForm*>(a_armor));
+                slot.addon = found->second.addon;
+                slot.part = found->second.part;
+                slot.partClone = found->second.clone;
+                ++relinked;
+            }
+            if (relinked == 0) {
+                g_cloneCacheMisses.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+            // A previous teardown may have unlinked the node (DetachBeforeRebuild); put it
+            // back under the node that carried it or nothing draws it.
+            if (!clone->parent) parent->AttachChild(clone);
+            found->second.lastUse = ++g_cloneCacheClock;
+            g_cloneCacheHits.fetch_add(1, std::memory_order_relaxed);
+            a_relinked = relinked;
+            return true;
+        }
+
         // Attaches the illusion to one weight model. Custom() below resolves the models
         // for an actor and calls this once per model, in the order the game does it
         // (third person, then first person).
@@ -1074,6 +1232,12 @@ namespace Hooking {
             // first person after it. Only the third person one is expected to carry every
             // displayed piece, so refusals are judged against that.
             auto* const firstPersonBiped = actor->GetBiped(true).get();
+            // 1.5.111: a piece the cache already holds is linked back into the biped
+            // instead of being built again (see CachedClone).
+            const bool isFirstPersonBiped = (ModelBiped(actor, actorWeightModel) == firstPersonBiped);
+            std::uint32_t relinkedSlots = 0;
+            std::size_t relinkedPieces = 0;
+            std::size_t builtPieces = 0;
 
             if (SOS::Settings::Get().debugSkipAttach) {
                 // 1.5.110 bisect: hiding stays on and nothing is attached, so the actor
@@ -1087,6 +1251,16 @@ namespace Hooking {
             for (const auto* armor : applySet) {
                 if (SOS::Settings::Get().debugSkipAttach) break;
                 if (!armor) continue;
+                {
+                    std::uint32_t relinked = 0;
+                    if (TryRelinkCachedClone(actor, actorWeightModel, armor, isFirstPersonBiped, relinked)) {
+                        RecordForCloneCache(actor, armor, relinked, isFirstPersonBiped);
+                        ++relinkedPieces;
+                        relinkedSlots += relinked;
+                        LOG(debug, "Reuse: {:08X} relinked {} cached slot(s) for {:08X} instead of building the piece again.", armor->GetFormID(), relinked, actor->GetFormID());
+                        continue;
+                    }
+                }
                 // The return value is not a render signal (see StagedSlots): on AE the
                 // function does not even write it, and on every runtime it is false for a
                 // piece whose armatures cover fewer slots than the ARMO advertises - which
@@ -1107,12 +1281,17 @@ namespace Hooking {
                     RestoreRealItems(actor, armor, wornBySlot);
                 }
                 LOG(debug, "Custom: {:08X} put 0x{:08X} of its 0x{:08X} slot(s) on the biped for {:08X}.", armor->GetFormID(), staged, mask, actor->GetFormID());
+                ++builtPieces;
+                RecordForCloneCache(actor, armor, staged, isFirstPersonBiped);
                 g_attachedPieces.fetch_add(1, std::memory_order_relaxed);
                 for (std::uint32_t bit = 0; bit < 32; ++bit) {
                     if ((mask & (1u << bit)) == 0) continue;
                     LogSlotState(actor, actorWeightModel, armor, bit);
                 }
                 HoldAttachedClones(actor, armor);
+            }
+            if (relinkedPieces != 0 || builtPieces != 0) {
+                LOG(debug, "Reuse: {:08X} {} biped relinked {} piece(s) ({} slot(s)) and built {} piece(s) fresh; the cache holds {} clone(s) ({} hit(s), {} miss(es)).", actor->GetFormID(), isFirstPersonBiped ? "first person" : "third person", relinkedPieces, relinkedSlots, builtPieces, g_cloneCache.size(), g_cloneCacheHits.load(std::memory_order_relaxed), g_cloneCacheMisses.load(std::memory_order_relaxed));
             }
             CheckIllusionHealth();
 
@@ -1222,6 +1401,7 @@ namespace Hooking {
 
         void AuditBipeds(RE::Actor* a_actor, unsigned a_seq) {
             if (!a_actor) return;
+            CacheAppliedClones(a_actor, a_seq);
             const auto actor = a_actor->GetFormID();
             for (const bool firstPerson : { false, true }) {
                 auto* anim = a_actor->GetBiped(firstPerson).get();

@@ -136,6 +136,23 @@ namespace SOS
 		// readers die on are still reachable from the scene graph. 0 turns it off.
 		bool detachBeforeRebuild{ true };
 
+		// [Debug] - 1.5.111. 1.5.110's bisect closed the last axis by numbers: 3549
+		// rebuilds that only hid real armour cost 8 ms each and left private memory
+		// flat, while 440 rebuilds that attached a clone each time cost 205 ms and
+		// grew it by 34 MB a round, and the 440th died. So the damage follows the
+		// geometry this plugin asks the engine to build again on every switch, not
+		// the rebuild. This cache keeps the clone a piece already got and links it
+		// back into the biped on the next switch, so the engine has nothing new to
+		// build and nothing old to orphan.
+		// 0 restores the 1.5.110 behaviour: a fresh piece on every switch.
+		bool cloneCache{ true };
+
+		// [Debug] - how many armour pieces the cache above may hold. One entry is one
+		// node set, the same order of size as the 34 MB a rebuild leaked for seven
+		// pieces, so the cap is what keeps a 500-outfit list from becoming 1.5.100's
+		// 13 GB again. The least recently used entry is dropped first.
+		int cloneCacheSize{ 128 };
+
 		// [Compatibility] - targeted integrations with mods that ask the game what
 		// the player is wearing. The generic Papyrus "perception" hooks were
 		// removed: no installed mod called them.

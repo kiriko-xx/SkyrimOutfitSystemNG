@@ -417,10 +417,43 @@ if ($skipAttachAt -lt 0 -or $applyAt -lt 0 -or $skipAttachAt -gt $applyAt) {
     Write-Output 'FAIL the attach skip has to run before a piece is applied'
     $failures++
 }
+# 4n) 1.5.111: the bisect settled it. 3549 rebuilds that only hid real armour cost 8 ms each
+# and left private memory flat; 440 rebuilds that attached a clone each time cost 205 ms and
+# 34 MB a round and died at the 440th. So the damage follows the geometry the engine builds
+# again for every switch - and the geometry of the previous round is never given back. The
+# cache keeps a piece's clone and links it back into the biped instead of building a new one.
+Assert-Contains $settings 'bool cloneCache{ true };' 'the clone cache is on by default'
+Assert-Contains $settings 'int cloneCacheSize{ 128 };' 'the clone cache is capped'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "CloneCache", cloneCache)' 'the cache switch is read from the ini'
+Assert-Contains $settingsCpp 'ini.GetLongValue("Debug", "CloneCacheSize", cloneCacheSize)' 'the cache cap is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "CloneCache", cloneCache)' 'the cache switch is written back'
+Assert-Contains $settingsCpp 'ini.SetLongValue("Debug", "CloneCacheSize", cloneCacheSize)' 'the cache cap is written back'
+Assert-Contains $patches 'void CacheAppliedClones(RE::Actor* a_actor, unsigned a_seq)' 'the audit fills the cache'
+Assert-Contains $patches 'bool TryRelinkCachedClone(RE::Actor* a_actor, RE::ActorWeightModel* a_model, const RE::TESObjectARMO* a_armor, bool a_firstPerson, std::uint32_t& a_relinked)' 'a piece can be linked back from the cache'
+Assert-Contains $patches 'record.clone = slot.partClone;' 'the cache keeps the clone the rebuild produced'
+Assert-Contains $patches 'slot.partClone = found->second.clone;' 'relinking writes the cached clone back into the slot'
+Assert-Contains $patches 'if (!clone->parent) parent->AttachChild(clone);' 'a clone a teardown unlinked is hung back under its node'
+Assert-Contains $patches 'if (!anim || !root || !clone || !parent || !StillUnderRoot(parent, root)) {' 'a cache entry whose tree is gone is dropped'
+Assert-Contains $patches 'relinked {} cached slot(s) for {:08X} instead of building the piece again.' 'a reused piece is visible in the log'
+Assert-Contains $patches 'the cache holds {} clone(s).' 'the cache size is visible in the log'
+Assert-Contains $patches 'CacheAppliedClones(a_actor, a_seq);' 'the end-of-rebuild audit fills the cache'
+$relinkAt = $patches.IndexOf('if (TryRelinkCachedClone(actor, actorWeightModel, armor, isFirstPersonBiped, relinked)) {')
+$applyAt2 = $patches.IndexOf('RE::TESObjectARMOAugments::ApplyArmorAddon(armor, race, actorWeightModel, isFemale);')
+if ($relinkAt -lt 0 -or $applyAt2 -lt 0 -or $relinkAt -gt $applyAt2) {
+    Write-Output 'FAIL a cached piece has to be linked back before the engine is asked to build one'
+    $failures++
+}
+$cacheAt = $patches.IndexOf('CacheAppliedClones(a_actor, a_seq);')
+$auditAt = $patches.IndexOf('Audit: rebuild #{} {:08X} {} biped: {} clone(s) in the display set')
+if ($cacheAt -lt 0 -or $auditAt -lt 0 -or $cacheAt -gt $auditAt) {
+    Write-Output 'FAIL the cache has to be filled before the audit reads the same slots'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 110) {
-    Write-Output 'FAIL the version is below 1.5.110'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 111) {
+    Write-Output 'FAIL the version is below 1.5.111'
     $failures++
 }
 
