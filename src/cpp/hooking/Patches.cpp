@@ -1434,7 +1434,25 @@ namespace Hooking {
             }
         }
 
-        // Says what happened to the clones the previous rebuild left behind.
+        // How many of the four clone arrays still point at this node: the third person and the
+        // first person biped, each with its display set and its buffered mirror.
+        std::size_t CountSlotsHolding(RE::Actor* a_actor, const RE::NiAVObject* a_clone) {
+            std::size_t count = 0;
+            for (const bool firstPerson : { false, true }) {
+                auto* anim = a_actor->GetBiped(firstPerson).get();
+                if (!anim) continue;
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    if (anim->objects[bit].partClone.get() == a_clone) ++count;
+                    if (anim->bufferedObjects[bit].partClone.get() == a_clone) ++count;
+                }
+            }
+            return count;
+        }
+
+        // Says what happened to the clones the previous rebuild left behind, and how much of
+        // their reference count this plugin can account for. A clone that is no longer in any
+        // slot and no longer in the tree yet still reports more than the probe's own hold is
+        // held by something outside both the biped and the scene graph.
         void ProbeHeldGeneration(RE::Actor* a_actor, unsigned a_seq, bool a_firstPerson) {
             auto& held = g_heldGeneration[a_firstPerson ? 1 : 0];
             if (!held.valid || held.clones.empty()) return;
@@ -1443,7 +1461,9 @@ namespace Hooking {
             std::int32_t maxRef = 0;
             std::size_t counted = 0;
             std::size_t under = 0;
-            std::size_t oursAlone = 0;
+            std::size_t accounted = 0;
+            std::size_t unexplained = 0;
+            std::size_t shown = 0;
             for (const auto& pointer : held.clones) {
                 auto* clone = pointer.get();
                 if (!clone) continue;
@@ -1451,13 +1471,29 @@ namespace Hooking {
                 if (counted == 0 || ref < minRef) minRef = ref;
                 if (counted == 0 || ref > maxRef) maxRef = ref;
                 ++counted;
-                if (ref <= 1) ++oursAlone;
-                if (root && StillUnderRoot(clone, root)) ++under;
+                const bool inTree = root && StillUnderRoot(clone, root);
+                if (inTree) ++under;
+                const auto slots = CountSlotsHolding(a_actor, clone);
+                auto* const parent = clone->parent;
+                // This probe's own NiPointer, one reference per slot that still points here,
+                // and one for the parent node that owns it.
+                const auto known = 1 + static_cast<std::int32_t>(slots) + (parent ? 1 : 0);
+                const auto extra = ref - known;
+                if (extra > 0) {
+                    ++unexplained;
+                    if (shown < 3) {
+                        ++shown;
+                        const auto* rtti = clone->GetRTTI();
+                        LOG(debug, "Owner: rebuild #{} {:08X} {} biped: clone 0x{:X} of rebuild #{} is a {} with reference count {}; {} slot(s) and a parent ({}) account for {}, so {} reference(s) come from outside this build.", a_seq, a_actor->GetFormID(), a_firstPerson ? "first person" : "third person", reinterpret_cast<std::uintptr_t>(clone), held.seq, (rtti && rtti->GetName()) ? rtti->GetName() : "node", ref, slots, parent ? "still present" : "none", known, extra);
+                    }
+                } else {
+                    ++accounted;
+                }
             }
             held.clones.clear();
             held.valid = false;
             if (counted == 0) return;
-            LOG(debug, "Refs: rebuild #{} {:08X} {} biped: the {} clone(s) of rebuild #{} report reference count {}..{} (this probe's own hold counted in), {} held only by this probe, {} still reachable from the actor's root.", a_seq, a_actor->GetFormID(), a_firstPerson ? "first person" : "third person", counted, held.seq, minRef, maxRef, oursAlone, under);
+            LOG(debug, "Refs: rebuild #{} {:08X} {} biped: the {} clone(s) of rebuild #{} report reference count {}..{} (this probe's own hold counted in), {} accounted for by slots and parents, {} held from outside, {} still reachable from the actor's root.", a_seq, a_actor->GetFormID(), a_firstPerson ? "first person" : "third person", counted, held.seq, minRef, maxRef, accounted, unexplained, under);
         }
 
         void AuditBipeds(RE::Actor* a_actor, unsigned a_seq) {

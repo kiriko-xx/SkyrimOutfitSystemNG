@@ -463,7 +463,10 @@ Assert-Contains $patches 'void CollectBipedClones(RE::BipedAnim* a_anim, std::ve
 Assert-Contains $patches 'void ProbeHeldGeneration(RE::Actor* a_actor, unsigned a_seq, bool a_firstPerson)' 'the probe reads the previous generation'
 Assert-Contains $patches 'report reference count {}..{}' 'the probe reports the reference count range'
 Assert-Contains $patches 'still reachable from the actor' 'the probe reports whether the scene graph still holds them'
-Assert-Contains $patches 'held only by this probe' 'the probe separates a clone nobody else holds from an owned one'
+Assert-Contains $patches 'held from outside' 'the probe separates an accounted clone from one held elsewhere'
+Assert-Contains $patches 'std::size_t CountSlotsHolding(RE::Actor* a_actor, const RE::NiAVObject* a_clone)' 'the probe counts the slots that still point at a clone'
+Assert-Contains $patches 'reference(s) come from outside this build.' 'a clone held from outside is named in the log'
+Assert-Contains $patches 'const auto known = 1 + static_cast<std::int32_t>(slots) + (parent ? 1 : 0);' 'the probe subtracts its own hold, the slots and the parent'
 Assert-Contains $patches 'ProbeHeldGeneration(a_actor, a_seq, firstPerson);' 'the audit reads the previous generation'
 Assert-Contains $patches 'CollectBipedClones(anim, held.clones);' 'the audit holds the generation it just measured'
 $probeAt = $patches.IndexOf('ProbeHeldGeneration(a_actor, a_seq, firstPerson);')
