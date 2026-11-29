@@ -70,7 +70,7 @@
 | 1.5.47 – 1.5.56 | 开发线在 `test/esp-outfit-*` 分支链上（1.5.47 `1a9ff46` → 1.5.50 `6467e43` → 1.5.51 `bf89961` → 1.5.52 `3cda8ec` → 1.5.53 `5f0c47b` → 1.5.54 `8976f40` → 1.5.55/1.5.56 的提交在 `test/slot-unique-bulk-delete-1.5.55`）；**已并入 `main`，tag `v1.5.56`** |
 | 1.5.65 | git tag `v1.5.65`（提交 `cde2cab`；含热键录制弹窗、项目/DLL/ini 改名、ESP 加 ESL flag 并瘦到一条能力） |
 | 1.5.66 – 1.5.81 | 开发线全在分支 `fix/hotkey-input-core-1.5.71` 上逐版提交、逐版只出 `-test` 包，1.5.81（tag `v1.5.81`）实机通过后并入 `main` |
-| 1.5.93 | 开发线在分支 `feature/ctd-guard-1.5.93` 上（从 `main` 的 `a29a368`＝tag `v1.5.92` 切出），实机通过后快进并入 `main` 并 tag `v1.5.93`。**注意**：另有一条同名的已废弃线 `abandoned/test-campaign-1.5.93-1.5.116`（狂按 R 闪退战役，24 个测试版，tag `abandoned/test-campaign-1.5.116`），与本版无关，结论见 `docs/TEST_CAMPAIGN_1.5.93-1.5.116.md` |
+| 1.5.93 | 开发线在分支 `feature/ctd-guard-1.5.93` 上（从 `main` 的 `a29a368`＝tag `v1.5.92` 切出），实机通过后快进并入 `main` 并 tag `v1.5.93`。**注意**：另有一条同名的已废弃线 `abandoned/test-campaign-1.5.93-1.5.116`（狂按 R 闪退战役，24 个测试版，tag `abandoned/test-campaign-1.5.116`），与本版无关；**该分支与 tag 都已推到 GitHub，仅作参考（不要在上面继续开发）**，结论见 `docs/TEST_CAMPAIGN_1.5.93-1.5.116.md`（这份文档也在 `main` 上） |
 | 1.5.82 – 1.5.92 | 开发线在分支 `fix/armour-pass-1.5.85` 上逐版提交、逐版只出 `-test` 包（1.5.84「退回 1.5.81 + 只留字体修复」在 `revert/1.5.84-1.5.81-plus-font`，1.5.85 从它起）；1.5.92（tag `v1.5.92`）实机通过后并入 `main` |
 | 当前 dist | 1.5.93 交付（`SKSE/Plugins/OutfitSystemNG.dll` 2,332,672 B / 1.5.93.0 / `490E42FD…`；`SkyrimOutfitSystemNG.ini` 6,738 B / `52FE0D57…`；`SKSE/Plugins/OutfitSystemNG.pdb` 42,201,088 B（不在 zip 里）；两份 txt 各 372 行；zip 1,473,919 B / `C0D16A53…`） |
 | 1.5.92 的 dist（历史） | 1.5.92 交付（`SKSE/Plugins/OutfitSystemNG.dll` 2,322,944 B / 1.5.92.0 / `499B1ABA…`；两份 txt 各 372 行；zip 1,464,041 B / `7F9CE9A9…`） |
