@@ -266,10 +266,33 @@ namespace SOS::Features
 			g_lastPrivateBytes = memory.privateBytes;
 			const auto thisRebuild = static_cast<double>(static_cast<long long>(memory.privateBytes) - static_cast<long long>(previous)) / kMb;
 			const auto sinceFirst = static_cast<double>(static_cast<long long>(memory.privateBytes) - static_cast<long long>(first)) / kMb;
+			// 1.5.115: the crash budget turned out to be memory, and the memory is spent per
+			// distinct piece the pass has to build, not per rebuild: one piece rebuilt 1826
+			// times stayed flat, while the 1973 distinct pieces of a 531 outfit set cost about
+			// ten gigabytes. So the piece count and the cost per piece belong on this line.
+			const auto distinctPieces = Hooking::CustomSkinPlayer::DistinctNativePieces();
+			const auto perPiece = (distinctPieces > 0 && sinceFirst > 0.0) ? sinceFirst / static_cast<double>(distinctPieces) : 0.0;
 			SKSE::log::debug(
-				"Memory: rebuild #{} {:08X} private {:.1f} MB ({:+.1f} MB this rebuild, {:+.1f} MB since #1), working set {:.1f} MB, peak private {:.1f} MB.",
+				"Memory: rebuild #{} {:08X} private {:.1f} MB ({:+.1f} MB this rebuild, {:+.1f} MB since #1), working set {:.1f} MB, peak private {:.1f} MB, {} distinct illusion piece(s) built ({:.1f} MB each).",
 				seq, a_actor->GetFormID(), static_cast<double>(memory.privateBytes) / kMb, thisRebuild, sinceFirst,
-				static_cast<double>(memory.workingSet) / kMb, static_cast<double>(memory.peakPrivate) / kMb);
+				static_cast<double>(memory.workingSet) / kMb, static_cast<double>(memory.peakPrivate) / kMb,
+				distinctPieces, perPiece);
+			// The game starts failing to hand memory back somewhere around three quarters of
+			// the machine, and every failure below that shows up as an unrelated null read in
+			// the renderer or in a deferred release. Say it once per gigabyte so a log that
+			// ends in a crash still shows how far the session had walked into the budget.
+			constexpr double kWatchMb = 24000.0;
+			const auto privateMb = static_cast<double>(memory.privateBytes) / kMb;
+			if (privateMb >= kWatchMb) {
+				static int lastBand = 0;
+				const auto band = static_cast<int>(privateMb / 1000.0);
+				if (band > lastBand) {
+					lastBand = band;
+					SKSE::log::warn(
+						"Memory: private {:.1f} MB with {} distinct illusion piece(s) built. Nothing is leaking per rebuild - this is the engine's model cache growing with every different piece shown. Past about this point the failures a crash log reports are the game running out of memory, not a bug in the rebuild.",
+						privateMb, distinctPieces);
+				}
+			}
 		}
 	}
 

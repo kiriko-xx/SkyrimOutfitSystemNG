@@ -130,6 +130,13 @@ namespace Hooking {
         // clone the attach just created, so the teardown of the next rebuild cannot destroy a
         // node a reader is still walking. Same bounded batch as the two sets above.
         void HoldAttachedClones(RE::Actor* a_actor, const RE::TESObjectARMO* a_armor);
+
+        // 1.5.115: how many different armour pieces the armour pass has been asked to build
+        // in place of a worn piece this session. The memory cost of the crashes turned out
+        // to be per distinct piece, not per rebuild: 1826 rebuilds of one piece stayed flat,
+        // 1973 distinct pieces cost ten gigabytes. Reading it next to the private bytes in
+        // the per-rebuild memory line makes that visible without another test run.
+        std::size_t DistinctNativePieces();
     }
 
     namespace FixEquipConflictCheck {

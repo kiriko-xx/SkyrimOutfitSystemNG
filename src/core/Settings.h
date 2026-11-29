@@ -109,16 +109,22 @@ namespace SOS
 		bool debugSkipAttach{ false };
 		bool debugSkipHide{ false };
 
-		// [Debug] - 1.5.114. 1.5.110's bisect left one question open: the run that
-		// hid real armour and attached nothing (3549 passes, 8 ms each, flat memory)
-		// never built a single piece of geometry, so it says nothing about whether the
-		// engine's own pass is safe. With this on, the armour pass hook no longer
-		// hides a worn piece: it hands the engine the outfit piece that covers the
-		// same slots, so the geometry is built by the engine inside its own pass and
-		// nothing is attached afterwards. Slots with no piece behind them are still
-		// hidden. Off by default; it is the candidate fix, tested before it becomes
-		// the only path.
-		bool nativeSubstitute{ false };
+		// [Debug] - 1.5.114, default from 1.5.115. 1.5.110's bisect left one question
+		// open: the run that hid real armour and attached nothing (3549 passes, 8 ms
+		// each, flat memory) never built a single piece of geometry, so it says nothing
+		// about whether the engine's own pass is safe. With this on, the armour pass
+		// hook no longer hides a worn piece: it hands the engine the outfit piece that
+		// covers the same slots, so the geometry is built by the engine inside its own
+		// pass and nothing is attached afterwards. Slots with no piece behind them are
+		// still hidden.
+		// 1.5.115 makes it the default because the measurement is in: with it on the
+		// plugin attaches nothing at all ("attaching 0 outfit-only piece(s) ... built by
+		// the pass itself", 490 of 490 passes) and the memory went 20,332 -> 30,527 MB
+		// over 231 rebuilds, i.e. the same ~5 MB per piece the attaching route spends.
+		// Nothing about the cost is ours; but with the substitution on the piece is
+		// built by the engine, in the engine's own order, with the engine's own
+		// bookkeeping, so it is the shape to keep. Set it to 0 to go back to 1.5.113.
+		bool nativeSubstitute{ true };
 
 		// [Debug] - 1.5.101 probe. 1.5.100 held every clone a rebuild left behind,
 		// forever: the crash stopped for 165 rebuilds, but the game leaked one model

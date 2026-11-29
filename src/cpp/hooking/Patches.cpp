@@ -81,6 +81,11 @@ namespace Hooking {
 
     thread_local std::vector<NativeSubstitution> t_nativeSubstitutions;
 
+    // 1.5.115: which pieces the pass has been asked to build so far. The crash budget is
+    // spent per distinct piece (~5 MB of engine geometry that is never returned), so this
+    // number, not the rebuild counter, is what the memory line has to be read against.
+    std::unordered_set<RE::FormID> g_distinctNativePieces;
+
     std::int64_t SubstituteNowMs() {
         using namespace std::chrono;
         return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
@@ -96,6 +101,7 @@ namespace Hooking {
             }
         }
         t_nativeSubstitutions.push_back({a_actor, a_piece, now});
+        g_distinctNativePieces.insert(a_piece);
     }
 
     bool WasBuiltNatively(RE::FormID a_actor, RE::FormID a_piece) {
@@ -2039,7 +2045,11 @@ namespace Hooking {
             }
             tasks->AddTask([]() { DrainAttachPending(); });
         }
-    }// namespace CustomSkinPlayer
+            std::size_t DistinctNativePieces() {
+            return g_distinctNativePieces.size();
+        }
+
+}// namespace CustomSkinPlayer
 
     // The decision the armour-pass hook makes for one piece: hide it (true) or let the
     // vanilla pass build it normally (false). Nothing is attached from here: the display

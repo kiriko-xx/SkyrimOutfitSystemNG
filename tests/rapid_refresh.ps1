@@ -486,7 +486,7 @@ if ($holdAt -lt 0 -or $prevStoreAt -lt 0 -or $holdAt -lt $prevStoreAt) {
 # one open question is therefore whether the engine's own pass is safe when it does build. This
 # version stops hiding a worn piece that the outfit covers: it hands the pass the outfit piece
 # instead, so the engine builds it inside its own pass and nothing is attached afterwards.
-Assert-Contains $settings 'bool nativeSubstitute{ false };' 'the native substitution route is a switch'
+Assert-Contains $settings 'bool nativeSubstitute{ true };' '1.5.115 makes the native substitution the default route'
 Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "NativeSubstitute", nativeSubstitute)' 'the substitution switch is read from the ini'
 Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "NativeSubstitute", nativeSubstitute)' 'the substitution switch is written back'
 $patches = Read-RepoFile 'src/cpp/hooking/Patches.cpp'
@@ -512,10 +512,30 @@ if ($skinAt -lt 0 -or $substAt -lt 0 -or $skinAt -gt $substAt) {
     Write-Output 'FAIL the skin armour is never substituted'
     $failures++
 }
+# 4q) 1.5.115: two runs settled what the crash budget actually is. 1826 rebuilds that kept
+# showing the same piece kept private bytes flat; 1933 rebuilds that walked 20 different
+# pieces rose less than a gigabyte and then levelled off. So the cost is per distinct piece
+# (~5 MB of engine geometry never returned), not per rebuild. The memory line has to carry
+# the piece count, or the next log will again be read as "the rebuild leaks".
+$hpp = Read-RepoFile 'src/cpp/include/hooking/Patches.hpp'
+Assert-Contains $patches 'std::unordered_set<RE::FormID> g_distinctNativePieces;' 'the pass counts the pieces it has built'
+Assert-Contains $patches 'g_distinctNativePieces.insert(a_piece);' 'every substituted piece lands in that set'
+Assert-Contains $hpp 'std::size_t DistinctNativePieces();' 'the count is readable from outside'
+Assert-Contains $patches 'std::size_t DistinctNativePieces() {' 'the count is defined'
+Assert-Contains $features 'distinct illusion piece(s) built ({:.1f} MB each).' 'the memory line carries the piece count and the cost per piece'
+Assert-Contains $features 'Hooking::CustomSkinPlayer::DistinctNativePieces()' 'the memory line reads the real count'
+Assert-Contains $features 'Memory: private {:.1f} MB with {} distinct illusion piece(s) built.' 'the watch line names the real budget'
+$countAt = $features.IndexOf('Hooking::CustomSkinPlayer::DistinctNativePieces()')
+$memAt = $features.IndexOf('distinct illusion piece(s) built')
+if ($countAt -lt 0 -or $memAt -lt 0 -or $countAt -gt $memAt) {
+    Write-Output 'FAIL the piece count has to be read before it is logged'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 114) {
-    Write-Output 'FAIL the version is below 1.5.114'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 115) {
+    Write-Output 'FAIL the version is below 1.5.115'
     $failures++
 }
 
