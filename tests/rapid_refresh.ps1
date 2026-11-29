@@ -406,7 +406,7 @@ Assert-Contains $patches 'SkipHide is on: real armour is not hidden and the disp
 Assert-Contains $patches 'if (SOS::Settings::Get().debugSkipAttach) break;' 'the attach loop really does nothing when skipped'
 Assert-Contains $patches 'if (SOS::Settings::Get().debugSkipAttach || SOS::Settings::Get().debugSkipHide) return;' 'the health fallback does not end the bisect run early'
 $skipHideAt = $patches.IndexOf('if (SOS::Settings::Get().debugSkipHide) {')
-$hideAt = $patches.IndexOf('return ShouldOverride(a_armor, actor);')
+$hideAt = $patches.IndexOf('return ShouldOverride(a_armor, actor) ? nullptr : a_armor;')
 if ($skipHideAt -lt 0 -or $hideAt -lt 0 -or $skipHideAt -gt $hideAt) {
     Write-Output 'FAIL the hiding skip has to run before the piece is hidden'
     $failures++
@@ -481,10 +481,41 @@ if ($holdAt -lt 0 -or $prevStoreAt -lt 0 -or $holdAt -lt $prevStoreAt) {
     Write-Output 'FAIL the generation has to be held after the snapshot is stored'
     $failures++
 }
+# 4p) 1.5.114: 1.5.110's "hide only" run was never a fair control - it hid real armour and
+# attached nothing, so no geometry was built at all (3549 passes, 8 ms each, flat memory). The
+# one open question is therefore whether the engine's own pass is safe when it does build. This
+# version stops hiding a worn piece that the outfit covers: it hands the pass the outfit piece
+# instead, so the engine builds it inside its own pass and nothing is attached afterwards.
+Assert-Contains $settings 'bool nativeSubstitute{ false };' 'the native substitution route is a switch'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "NativeSubstitute", nativeSubstitute)' 'the substitution switch is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "NativeSubstitute", nativeSubstitute)' 'the substitution switch is written back'
+$patches = Read-RepoFile 'src/cpp/hooking/Patches.cpp'
+Assert-Contains $patches 'RE::TESObjectARMO* SubstituteForModel(RE::TESObjectARMO* a_armor, RE::Actor* a_actor)' 'a worn piece can be replaced by an outfit piece'
+Assert-Contains $patches 'if (item.ptr == a_armor) return a_armor;' 'a piece the outfit shows is built by the engine unchanged'
+Assert-Contains $patches 'if (WasBuiltNatively(a_actor->GetFormID(), piece->GetFormID())) continue;' 'a piece is never substituted twice in one pass'
+Assert-Contains $patches 'RecordNativeSubstitution(a_actor->GetFormID(), picked->GetFormID());' 'the substituted piece is remembered for the pass'
+Assert-Contains $patches 'return ShouldOverride(a_armor, actor) ? nullptr : a_armor;' 'the old path still hides by returning null'
+Assert-Contains $patches 'if (SOS::Settings::Get().nativeSubstitute) {' 'the substitution route is taken only when switched on'
+Assert-Contains $patches '++substitutedPieces;' 'a piece the pass built is not attached a second time'
+Assert-Contains $patches 'built by the pass itself' 'the pass reports how many pieces it built'
+$hooks = Read-RepoFile 'src/cpp/hooking/Hooks.cpp'
+Assert-Contains $hooks 'test(rax, rax);' 'the decision returns an armour, not a flag'
+Assert-Contains $hooks 'mov(rcx, rax);' 'the replacement armour is what the pass builds'
+$substAt = $patches.IndexOf('if (SOS::Settings::Get().nativeSubstitute) {')
+$hideAt2 = $patches.IndexOf('return ShouldOverride(a_armor, actor) ? nullptr : a_armor;')
+if ($substAt -lt 0 -or $hideAt2 -lt 0 -or $substAt -gt $hideAt2) {
+    Write-Output 'FAIL the substitution route has to be decided before the piece is hidden'
+    $failures++
+}
+$skinAt = $patches.IndexOf('if (a_armor == actor->GetSkin()) {')
+if ($skinAt -lt 0 -or $substAt -lt 0 -or $skinAt -gt $substAt) {
+    Write-Output 'FAIL the skin armour is never substituted'
+    $failures++
+}
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 112) {
-    Write-Output 'FAIL the version is below 1.5.112'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 114) {
+    Write-Output 'FAIL the version is below 1.5.114'
     $failures++
 }
 

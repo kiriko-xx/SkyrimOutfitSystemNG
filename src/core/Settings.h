@@ -109,6 +109,17 @@ namespace SOS
 		bool debugSkipAttach{ false };
 		bool debugSkipHide{ false };
 
+		// [Debug] - 1.5.114. 1.5.110's bisect left one question open: the run that
+		// hid real armour and attached nothing (3549 passes, 8 ms each, flat memory)
+		// never built a single piece of geometry, so it says nothing about whether the
+		// engine's own pass is safe. With this on, the armour pass hook no longer
+		// hides a worn piece: it hands the engine the outfit piece that covers the
+		// same slots, so the geometry is built by the engine inside its own pass and
+		// nothing is attached afterwards. Slots with no piece behind them are still
+		// hidden. Off by default; it is the candidate fix, tested before it becomes
+		// the only path.
+		bool nativeSubstitute{ false };
+
 		// [Debug] - 1.5.101 probe. 1.5.100 held every clone a rebuild left behind,
 		// forever: the crash stopped for 165 rebuilds, but the game leaked one model
 		// set per rebuild (13 GB, then 14 GB) and a single rebuild stretched from

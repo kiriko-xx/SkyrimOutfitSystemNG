@@ -101,10 +101,10 @@ Assert-Contains $hooks 'the worn visitor of this game build could not be hooked'
 
 # 4) the armour pass hides and does not attach
 Assert-Contains $hooks 'g_dontVanillaSkinPlayerInstalled = Install("armour pass", entry, gen);' 'the armour pass hook still hides'
-$decideBlock = Get-Block $patches 'bool ShouldHideForModel(RE::TESObjectARMO* a_armor' '}// namespace DontVanillaSkinPlayer' 'the armour pass decision'
+$decideBlock = Get-Block $patches 'RE::TESObjectARMO* ShouldHideForModel(RE::TESObjectARMO* a_armor' '}// namespace DontVanillaSkinPlayer' 'the armour pass decision'
 Assert-Contains $decideBlock 'if (a_armor == actor->GetSkin()) {' 'the skin is still never hidden'
 Assert-Contains $decideBlock 'MarkAttachPending(actor);' 'a skin-only pass asks for the pass to run again'
-Assert-Contains $decideBlock 'return ShouldOverride(a_armor, actor);' 'every other piece still goes through the slot policies'
+Assert-Contains $decideBlock 'return ShouldOverride(a_armor, actor) ? nullptr : a_armor;' 'every other piece still goes through the slot policies'
 Assert-Contains $decideBlock 'LogThrown("ShouldHideForModel");' 'an exception here cannot take the game down'
 Assert-Absent $decideBlock 'AttachFromHook' 'the armour pass no longer attaches anything'
 Assert-Absent $decideBlock 'AttachFromKnownModel' 'and neither does a handed-over model route'

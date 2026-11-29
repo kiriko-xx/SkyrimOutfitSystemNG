@@ -67,7 +67,7 @@ Assert-Contains $hooks 'LocateEntry("CustomSkinPlayer", declared, kVisitorFinger
 Assert-Contains $patchesH 'enum class IllusionMode : std::uint8_t { off = 0, attachOnly = 1, full = 2 };' 'the three states are declared'
 Assert-Contains $patchesH 'void SetIllusionMode(IllusionMode a_mode);' 'the mode can be set'
 Assert-Contains $patchesH 'IllusionMode IllusionState();' 'and read'
-Assert-Contains $patches 'if (IllusionState() != IllusionMode::full) return false;' 'hiding is only allowed when the attach half is in place'
+Assert-Contains $patches 'if (IllusionState() != IllusionMode::full) return a_armor;' 'hiding is only allowed when the attach half is in place'
 Assert-Contains $patches 'SetIllusionMode(a_enabled ? IllusionMode::full : IllusionMode::off);' 'the boolean switch stays for the health check'
 Assert-Absent $patches 'g_illusionDisplayEnabled' 'the single boolean is gone'
 Assert-Contains $hooks 'SetIllusionMode(IllusionMode::full);' 'both halves mean full'

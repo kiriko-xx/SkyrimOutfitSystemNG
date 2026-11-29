@@ -69,6 +69,43 @@ namespace Hooking {
         return IllusionState() != IllusionMode::off;
     }
 
+    // 1.5.114: a piece the armour pass was told to build in place of a worn piece.
+    // It is recorded when the decision is made and read by CustomOne at the end of
+    // the same pass, so the piece is not attached a second time; the window only
+    // filters out entries from a previous pass, the two run milliseconds apart.
+    struct NativeSubstitution {
+        RE::FormID actor;
+        RE::FormID piece;
+        std::int64_t whenMs;
+    };
+
+    thread_local std::vector<NativeSubstitution> t_nativeSubstitutions;
+
+    std::int64_t SubstituteNowMs() {
+        using namespace std::chrono;
+        return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    }
+
+    void RecordNativeSubstitution(RE::FormID a_actor, RE::FormID a_piece) {
+        const auto now = SubstituteNowMs();
+        for (auto it = t_nativeSubstitutions.begin(); it != t_nativeSubstitutions.end();) {
+            if (now - it->whenMs > 5000) {
+                it = t_nativeSubstitutions.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        t_nativeSubstitutions.push_back({a_actor, a_piece, now});
+    }
+
+    bool WasBuiltNatively(RE::FormID a_actor, RE::FormID a_piece) {
+        const auto now = SubstituteNowMs();
+        for (const auto& entry : t_nativeSubstitutions) {
+            if (entry.actor == a_actor && entry.piece == a_piece && now - entry.whenMs <= 5000) return true;
+        }
+        return false;
+    }
+
     bool ShouldOverrideSkinning(RE::TESObjectREFR* target) {
         // Keeps the vanilla skinning pass untouched unless the illusion can actually be
         // applied; see SetIllusionDisplayEnabled.
@@ -1155,8 +1192,17 @@ namespace Hooking {
                 // clone we built ourselves only produced empty slots (clone 0x0), which
                 // is why 1.5.14's "clear the slot and re-apply" route was abandoned.
                 applySet.reserve(displaySet.size());
+                std::size_t substitutedPieces = 0;
                 for (const auto& item : displaySet) {
-                    if (std::find(visitor.equipped.begin(), visitor.equipped.end(), item.ptr) == visitor.equipped.end()) applySet.push_back(item.ptr);
+                    if (std::find(visitor.equipped.begin(), visitor.equipped.end(), item.ptr) != visitor.equipped.end()) continue;
+                    if (item.ptr && SOS::Settings::Get().nativeSubstitute && WasBuiltNatively(actor->GetFormID(), item.ptr->GetFormID())) {
+                        // 1.5.114: the armour pass already built this piece, from the
+                        // replacement it was handed; attaching it again would rebuild
+                        // the very geometry this route exists to stop rebuilding.
+                        ++substitutedPieces;
+                        continue;
+                    }
+                    applySet.push_back(item.ptr);
                 }
                 for (const auto& item : displaySet) {
                     if (item.ptr) displayMask |= item.ptr->GetSlotMask().underlying();
@@ -1165,7 +1211,7 @@ namespace Hooking {
                 const bool revisionRebuild = RevisionRebuildPending(actor->GetFormID(), svc->inner().revision());
                 const bool morphRebuild = SOS::MorphRefresh::ShouldForceRebuild(actor->GetFormID());
                 fullRebuild = revisionRebuild || morphRebuild;
-                LOG(debug, "Custom: attaching {} outfit-only piece(s) of {} displayed (mask 0x{:08X}, outfit revision {}, body morph {}) for {:08X}.", applySet.size(), displaySet.size(), displayMask, revisionRebuild, morphRebuild, actor->GetFormID());
+                LOG(debug, "Custom: attaching {} outfit-only piece(s) of {} displayed ({} built by the pass itself, mask 0x{:08X}, outfit revision {}, body morph {}) for {:08X}.", applySet.size(), displaySet.size(), substitutedPieces, displayMask, revisionRebuild, morphRebuild, actor->GetFormID());
             }
             // One attach attempt for one biped. A pass with nothing to attach says nothing
             // about whether attaching works, so only passes with a non-empty set count.
@@ -2008,10 +2054,57 @@ namespace Hooking {
     // down. Here the game's own arguments are used (the armour and the weight model of the
     // pass that is running), and the actor comes out of the biped itself.
     namespace DontVanillaSkinPlayer {
-        bool ShouldHideForModel(RE::TESObjectARMO* a_armor, RE::ActorWeightModel* a_model) {
+        // 1.5.114: hand the engine an outfit piece in place of a worn piece that the
+        // outfit hides, so the geometry is built inside the engine's own pass.
+        // Returns the armour the pass should build: a_armor to keep it, the outfit
+        // piece to replace it, or null to hide it (nothing in the outfit covers it).
+        RE::TESObjectARMO* SubstituteForModel(RE::TESObjectARMO* a_armor, RE::Actor* a_actor) {
             using namespace CustomSkinPlayer;
-            if (g_attachDepth > 0) return false;// the pieces being attached are not to be hidden
-            if (!a_armor || !a_model) return false;
+            if (!a_armor || !a_actor) return a_armor;
+            if (!ShouldOverrideSkinning(a_actor)) return a_armor;
+            auto svc = outfit_service_get_singleton_ptr();
+            auto outfit = svc->inner().current_outfit_ptr(a_actor->GetFormID());
+            if (!outfit) return a_armor;
+            auto* inventory = a_actor->GetInventoryChanges();
+            if (!inventory) return a_armor;
+            EquippedArmorVisitor visitor;
+            RE::InventoryChangesAugments::ExecuteAugmentVisitorOnWorn(inventory, &visitor);
+            auto displaySet = outfit->compute_display_set_c(rust::Slice{visitor.equipped.data(), visitor.equipped.size()});
+            for (const auto& item : displaySet) {
+                if (item.ptr == a_armor) return a_armor;// the engine builds this one itself
+            }
+            const auto wornMask = a_armor->GetSlotMask().underlying();
+            RE::TESObjectARMO* picked = nullptr;
+            for (const auto& item : displaySet) {
+                auto* piece = const_cast<RE::TESObjectARMO*>(item.ptr);
+                if (!piece || piece == a_armor) continue;
+                // A piece that is genuinely worn is built by its own call into this
+                // pass; substituting it here would build it twice.
+                if (std::find(visitor.equipped.cbegin(), visitor.equipped.cend(), piece) != visitor.equipped.cend()) continue;
+                if (WasBuiltNatively(a_actor->GetFormID(), piece->GetFormID())) continue;
+                if ((piece->GetSlotMask().underlying() & wornMask) == 0) continue;
+                picked = piece;
+                break;
+            }
+            // The display set is attached from this pass for the substituted pieces,
+            // so the deferred fallback still has to know this actor was seen.
+            MarkAttachPending(a_actor);
+            if (!picked) {
+                return nullptr;
+            }
+            RecordNativeSubstitution(a_actor->GetFormID(), picked->GetFormID());
+            static std::atomic_uint64_t substituted{ 0 };
+            const auto count = substituted.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (count <= 20 || (count % 500) == 0) {
+                LOG(debug, "Native: the pass builds {:08X} in place of the worn {:08X}; {} piece(s) substituted so far.", picked->GetFormID(), a_armor->GetFormID(), count);
+            }
+            return picked;
+        }
+
+        RE::TESObjectARMO* ShouldHideForModel(RE::TESObjectARMO* a_armor, RE::ActorWeightModel* a_model) {
+            using namespace CustomSkinPlayer;
+            if (g_attachDepth > 0) return a_armor;// the pieces being attached are not to be hidden
+            if (!a_armor || !a_model) return a_armor;
             if (SOS::Settings::Get().debugSkipHide) {
                 // 1.5.110 bisect: real armour stays on the biped and the display set is
                 // drawn over it, so a run that crashes now blames the attaching half.
@@ -2019,18 +2112,18 @@ namespace Hooking {
                 if (!reportedSkipHide.exchange(true, std::memory_order_relaxed)) {
                     LOG(warn, "Custom: SkipHide is on: real armour is not hidden and the display set is drawn over it. Bisect build, not a normal one.");
                 }
-                return false;
+                return a_armor;
             }
             // Hiding is only allowed when the other half is in place as well: with the
             // display set missing the actor would be nude, so attachOnly hides nothing and
             // the outfit is drawn over the real armour instead.
-            if (IllusionState() != IllusionMode::full) return false;
-            if (SOS::GameState::IsLoading()) return false;
+            if (IllusionState() != IllusionMode::full) return a_armor;
+            if (SOS::GameState::IsLoading()) return a_armor;
             try {
                 auto* actor = ResolveModelOwner(a_model);
                 if (!actor) {
                     DiagnoseMissingOwner(a_model);
-                    return false;
+                    return a_armor;
                 }
                 // The skin armour builds the body, head, hands and feet of every actor and
                 // is never part of an outfit; hiding it leaves a hole in the body. This one
@@ -2047,12 +2140,15 @@ namespace Hooking {
                     // 1.5.82 on was invisible). The deferred queue only asks for a rebuild
                     // if that pass has not been seen for this actor.
                     MarkAttachPending(actor);
-                    return false;
+                    return a_armor;
                 }
-                return ShouldOverride(a_armor, actor);
+                if (SOS::Settings::Get().nativeSubstitute) {
+                    return SubstituteForModel(a_armor, actor);
+                }
+                return ShouldOverride(a_armor, actor) ? nullptr : a_armor;
             } catch (...) {
                 LogThrown("ShouldHideForModel");
-                return false;// never hide a piece on a path that already went wrong
+                return a_armor;// never hide a piece on a path that already went wrong
             }
         }
     }// namespace DontVanillaSkinPlayer

@@ -38,7 +38,9 @@ namespace Hooking {
         // pieces the game itself passed (armour, weight model). It resolves the actor from
         // the weight model, attaches the display set at the start of the pass and answers
         // whether this piece is to be hidden.
-        bool ShouldHideForModel(RE::TESObjectARMO* armor, RE::ActorWeightModel* model);
+        // 1.5.114: returns the armour the pass should build - the argument to keep it,
+        // an outfit piece to build instead, or null to hide the piece.
+        RE::TESObjectARMO* ShouldHideForModel(RE::TESObjectARMO* armor, RE::ActorWeightModel* model);
 
         // The same question in terms of an actor, used by the deferred path.
         bool ShouldOverride(RE::TESObjectARMO* armor, RE::TESObjectREFR* target);

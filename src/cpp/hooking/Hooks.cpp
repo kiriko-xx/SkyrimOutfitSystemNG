@@ -167,6 +167,7 @@ namespace Hooking {
                 struct Code : Xbyak::CodeGenerator {
                     Code(std::uintptr_t a_resume, std::uintptr_t a_stolen, std::size_t a_stolenLength, std::uintptr_t a_decide) {
                         Xbyak::Label j_Run;
+                        Xbyak::Label j_Hide;
                         Xbyak::Label f_Decide;
 
                         // rcx = armour, rdx = race, r8 = weight model, r9d = female flag.
@@ -184,11 +185,17 @@ namespace Hooking {
                         pop(r8);
                         pop(rdx);
                         pop(rcx);
-                        test(al, al);
-                        jz(j_Run);
-                        // Hidden: the real piece is never put on the biped. Nothing is written
-                        // to the return register because the game does not set it either - all
-                        // four call sites of this function ignore it.
+                        // 1.5.114: the decision returns a pointer, not a flag - the armour
+                        // this pass should build. Null hides the piece; anything else is
+                        // built instead of the worn one, so the engine keeps owning the
+                        // geometry it makes. The return register of the game function stays
+                        // untouched: all four call sites ignore it.
+                        test(rax, rax);
+                        jz(j_Hide);
+                        mov(rcx, rax);
+                        jmp(j_Run);
+
+                        L(j_Hide);
                         xor_(eax, eax);
                         ret();
 
