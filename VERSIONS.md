@@ -6,7 +6,8 @@
 
 | 版本 | 日期 | 包大小（字节） | SHA-256 | 状态 / 备注 |
 | --- | --- | --- | --- | --- |
-| 1.5.92 | 2026-11-27 | 1,464,041 | `7F9CE9A97BA6D055D5B66B0A3A56BFF5FD1364BCD23C6B619D2A5171C5100BB4` | **当前版本，已并入 `main`，tag `v1.5.92`**：只动界面与语言 —— ①「自动」语言改读 `SKSEMenuFramework.ini` 的 `[Fonts] Enable*`（跟随宿主菜单语言，不再读游戏 `sLanguage`）；②中文文本编译在 DLL 内置词典（372 条），`interface/translations` 的两份 txt 只是可选覆盖层；③从 ESP 添加单个部件撞槽时点名占位件与槽位号（槽号 = bit + 30，与 CK/xEdit 一致），提示与「替换冲突部件 / 取消」画在被点行下面；④幻化页打开自动停在当前穿着的预设。引擎侧零改动，1.5.89–1.5.91 的幻化与崩溃修复原样保留；DLL 2,322,944 B / `499B1ABA…` / 1.5.92.0。1.5.82–1.5.91 只出过测试包，不单独发成品包 |
+| 1.5.93 | 2026-11-29 | 1,473,919 | `C0D16A539A21332CFD407F8AD769531C0D4FF1FB30F9E5B245D1187D56BF26E7` | **当前版本，已并入 `main`，tag `v1.5.93`**：加两个设置项，引擎侧零改动 —— ①闪退兜底：监视**整机**物理内存占用（含游戏与所有其他程序），达到设定百分比（默认 80，`[Safety] AutoSaveMemoryPercent`，0 关闭）时在主线程写一份**正式存档**（`SOS-MemGuard-年月日-时分秒`，不是快速存档/自动存档）并弹中英提示框请你重启；两次存档至少间隔 60 s，回落到阈值 −5% 才重新武装，读档中不存。原因：引擎模型缓存每构建约 5 MB、每新部件约 12 MB 且插件无法释放，这是止损不是修复。②「从 ESP 生成幻化」的槽位策略可选（`[Customization] EspOutfitPolicy`，默认 `XXXO` = 只有真穿了装备的槽位才显示），ESP 页显示当前策略。DLL 2,332,672 B / `490E42FD…` / 1.5.93.0；`dist/SKSE/Plugins/OutfitSystemNG.pdb` 42,201,088 B 随源码仓库提供、不进包 |
+| 1.5.92 | 2026-11-27 | 1,464,041 | `7F9CE9A97BA6D055D5B66B0A3A56BFF5FD1364BCD23C6B619D2A5171C5100BB4` | **（历史，被 1.5.93 取代）已并入 `main`，tag `v1.5.92`**：只动界面与语言 —— ①「自动」语言改读 `SKSEMenuFramework.ini` 的 `[Fonts] Enable*`（跟随宿主菜单语言，不再读游戏 `sLanguage`）；②中文文本编译在 DLL 内置词典（372 条），`interface/translations` 的两份 txt 只是可选覆盖层；③从 ESP 添加单个部件撞槽时点名占位件与槽位号（槽号 = bit + 30，与 CK/xEdit 一致），提示与「替换冲突部件 / 取消」画在被点行下面；④幻化页打开自动停在当前穿着的预设。引擎侧零改动，1.5.89–1.5.91 的幻化与崩溃修复原样保留；DLL 2,322,944 B / `499B1ABA…` / 1.5.92.0。1.5.82–1.5.91 只出过测试包，不单独发成品包 |
 | 1.5.81 | 2026-11-26 | 1,454,541 | `35C5F0DE58E69FAB4A56927BDFFC4DA75D5795D73DAAB3C6513B0B59DC47D601` | **（历史，被 1.5.92 取代）已并入 `main`，tag `v1.5.81`**：1.5.65 之后的第一个正式发布，一次收尾 1.5.66–1.5.81 测试包线 —— 热键录制窗口照 Eelta/FreeClimb 的集合语义重做（全部松开才确认、录制期间键盘与手柄输入由插件独占、LT/RT 能录、手柄组合按按下顺序显示、热键状态直接问设备），能力键与快速选择键只在「Change Outfit」被选中时归本插件（键盘/手柄同一判定），快速选择 Esc/Tab 都能关、底部提示按设备分行并自动折行，框架默认 logger 关闭（不再多出一行 `SkyrimOutfitSystemNG.log`），钩子与别的插件共存（跟跳转链 → 远跳桩 → 自写 5 字节分支 → 写完读回 + 加载后复查两次 + 点名接管者 → 幻化不可用弹提示框）。SE 1.5.97 / AE 1.6.1170 实机通过；DLL 2,301,440 B / `4D443994…` / 1.5.81.0。1.5.46 与 1.5.66–1.5.80 只出过测试包，不单独发成品包 |
 | 1.5.56 | 2026-11-22 | 1,413,907 | `82203e35ebbb35c14ca9f23e09618ed58c189fd2323bc21dedfc82486f24194c` | **（历史，被 1.5.81 取代）已并入 `main`，tag `v1.5.56`**：Z 键即时打开快速选择（`[RandomOutfit] QuickPickerKey = Z`，0.5 s 限流，绕过 lesser power 的施法动画）、未开 `ExtraLogging` 时日志只剩摘要行（预览行附待判断原因直方图）、i18n 341 条全量落到 `interface/translations`（129 处裸 ImGui 文案改走 `I18n::Tr/TrId`）、翻译文件 `$英文<TAB>译文` 逐字取用、新增 `tests/i18n_translation_files.ps1` 守卫；DLL 2,207,232 B / `42dcf428…` / 1.5.56.0；31 条目解包逐文件哈希与 dist 全等；本版一次性收尾 1.5.47–1.5.55（ESP 生成算法定稿：标签组整装、单槽不截断、待判断并入、同名副本不崩、撞槽不毁族、一槽一件） |
 | 1.5.17 | 2026-11-16 | 981,613 | `3e58e8442371020a863463d4cdde43f4cb72d168141ad9172212a86def9dd869` | 早期回退目标（1.5.56 之前的成熟基线）；SLIF NG 兼容版；幻化显示正常 |
@@ -69,8 +70,10 @@
 | 1.5.47 – 1.5.56 | 开发线在 `test/esp-outfit-*` 分支链上（1.5.47 `1a9ff46` → 1.5.50 `6467e43` → 1.5.51 `bf89961` → 1.5.52 `3cda8ec` → 1.5.53 `5f0c47b` → 1.5.54 `8976f40` → 1.5.55/1.5.56 的提交在 `test/slot-unique-bulk-delete-1.5.55`）；**已并入 `main`，tag `v1.5.56`** |
 | 1.5.65 | git tag `v1.5.65`（提交 `cde2cab`；含热键录制弹窗、项目/DLL/ini 改名、ESP 加 ESL flag 并瘦到一条能力） |
 | 1.5.66 – 1.5.81 | 开发线全在分支 `fix/hotkey-input-core-1.5.71` 上逐版提交、逐版只出 `-test` 包，1.5.81（tag `v1.5.81`）实机通过后并入 `main` |
+| 1.5.93 | 开发线在分支 `feature/ctd-guard-1.5.93` 上（从 `main` 的 `a29a368`＝tag `v1.5.92` 切出），实机通过后快进并入 `main` 并 tag `v1.5.93`。**注意**：另有一条同名的已废弃线 `abandoned/test-campaign-1.5.93-1.5.116`（狂按 R 闪退战役，24 个测试版，tag `abandoned/test-campaign-1.5.116`），与本版无关，结论见 `docs/TEST_CAMPAIGN_1.5.93-1.5.116.md` |
 | 1.5.82 – 1.5.92 | 开发线在分支 `fix/armour-pass-1.5.85` 上逐版提交、逐版只出 `-test` 包（1.5.84「退回 1.5.81 + 只留字体修复」在 `revert/1.5.84-1.5.81-plus-font`，1.5.85 从它起）；1.5.92（tag `v1.5.92`）实机通过后并入 `main` |
-| 当前 dist | 1.5.92 交付（`SKSE/Plugins/OutfitSystemNG.dll` 2,322,944 B / 1.5.92.0 / `499B1ABA…`；`interface/translations/SkyrimOutfitSystemNG_{english,chinese}.txt` 各 372 行；zip 大小/哈希见上表） |
+| 当前 dist | 1.5.93 交付（`SKSE/Plugins/OutfitSystemNG.dll` 2,332,672 B / 1.5.93.0 / `490E42FD…`；`SkyrimOutfitSystemNG.ini` 6,738 B / `52FE0D57…`；`SKSE/Plugins/OutfitSystemNG.pdb` 42,201,088 B（不在 zip 里）；两份 txt 各 372 行；zip 1,473,919 B / `C0D16A53…`） |
+| 1.5.92 的 dist（历史） | 1.5.92 交付（`SKSE/Plugins/OutfitSystemNG.dll` 2,322,944 B / 1.5.92.0 / `499B1ABA…`；两份 txt 各 372 行；zip 1,464,041 B / `7F9CE9A9…`） |
 | 1.5.81 的 dist（历史） | 1.5.81 交付（`SKSE/Plugins/OutfitSystemNG.dll` 2,301,440 B / 1.5.81.0 / `4D443994…`；两份 txt 各 362 行；zip 1,454,541 B / `35C5F0DE…`） |
 | 1.5.56 的 dist（历史） | 1.5.56 交付（分支 `test/slot-unique-bulk-delete-1.5.55`，31 文件 / 3,264,062 B；`SKSE/Plugins/OutfitSystemNG.dll` 2,207,232 B / 1.5.56.0 / `42dcf428…`；`interface/translations/SkyrimOutfitSystemNG_{english,chinese}.txt` 各 341 行；zip 1,413,907 B / `2fdfa421…`） |
 
@@ -78,7 +81,8 @@
 
 ## 版本管理规则
 
-- **分支布局（2026-11-27 快照）**：`main` = 1.5.92（tag `v1.5.92`），由 `fix/armour-pass-1.5.85`（1.5.82–1.5.92 的逐版提交）快进合并；`fix/hotkey-input-core-1.5.71` 停在 1.5.81（tag `v1.5.81`）；1.5.84 的「退回 1.5.81 + 只留字体修复」在 `revert/1.5.84-1.5.81-plus-font`；1.5.46 仍封存为 tag `v1.5.46` / `abandoned/esp-outfits-trie-1.5.46`；`archive/main-experiments-20261117` 保留 1.5.34 之前的实验线。
+- **分支布局（2026-11-29 快照）**：`main` = 1.5.93（tag `v1.5.93`），由 `feature/ctd-guard-1.5.93` 快进合并；`fix/armour-pass-1.5.85` 停在 1.5.92；`abandoned/test-campaign-1.5.93-1.5.116` 是另一条已废弃的 1.5.93 线（狂按 R 闪退战役，24 个测试版），与本版同名不同线。
+- **分支布局（2026-11-27 快照，历史）**：`main` = 1.5.92（tag `v1.5.92`），由 `fix/armour-pass-1.5.85`（1.5.82–1.5.92 的逐版提交）快进合并；`fix/hotkey-input-core-1.5.71` 停在 1.5.81（tag `v1.5.81`）；1.5.84 的「退回 1.5.81 + 只留字体修复」在 `revert/1.5.84-1.5.81-plus-font`；1.5.46 仍封存为 tag `v1.5.46` / `abandoned/esp-outfits-trie-1.5.46`；`archive/main-experiments-20261117` 保留 1.5.34 之前的实验线。
 - **分支布局（2026-11-26 快照，历史）**：`main` = 1.5.81（tag `v1.5.81`），由 `fix/hotkey-input-core-1.5.71`（1.5.66–1.5.81 的逐版提交，父链从 1.5.65 的 `cde2cab` 起）快进合并；1.5.46 仍封存为 tag `v1.5.46` / `abandoned/esp-outfits-trie-1.5.46`；`archive/main-experiments-20261117` 保留 1.5.34 之前的实验线。
 - **分支布局（2026-11-22 快照，历史）**：`main` = 最新发布线，已从 `1.5.34`（`fad3e64`）快进到 **`1.5.56`（tag `v1.5.56`）**；`1.5.35`–`1.5.38` 的实时形变候选废弃为 tag `abandoned/menu-morph-live-1.5.38`；`1.5.39`–`1.5.45` 在 `feature/slot-policy-esp-outfits-golden` 上；`1.5.46` 因乱组被否，代码留 tag `v1.5.46` / `abandoned/esp-outfits-trie-1.5.46`；`1.5.47`–`1.5.56` 在 `test/*` 分支链上按 m08008 测试包协议逐版实机验证，1.5.56 一次性合并收尾。
 - 仓库根的 `.gitignore` 忽略 `dist/`、`build/`、`*.dll`、`*.pex`、`*.log`：git 只跟踪源码与文档，交付目录每次由构建生成。
@@ -128,3 +132,12 @@ git commit -m "merge: bring 1.5.29 stale-clone narrow clear forward"
 - 幻化页打开自动选中并滚动到当前穿着的预设；被搜索过滤掉时不动列表。
 - 引擎侧零改动；37 个守卫脚本 36 PASS（`skse_listener_replay.ps1` 需游戏日志跳过）；DLL 2,322,944 B / `499B1ABA…` / 1.5.92.0。
 - 成品包 SkyrimOutfitSystemNG-1.5.92.zip（1,464,041 B / `7F9CE9A97BA6D055D5B66B0A3A56BFF5FD1364BCD23C6B619D2A5171C5100BB4`）。
+
+## v1.5.93（2026-11-29）
+- 新增**闪退兜底**（设置 → 闪退兜底）：`src/cpp/MemoryGuard.cpp` 的 `Tick()` 挂在 11 ms 唤醒回调里，每 2 秒取样一次 `GlobalMemoryStatusEx` 的 `dwMemoryLoad`（整机物理内存占用，含游戏与所有其他程序）；达到 `[Safety] AutoSaveMemoryPercent`（默认 80，0 = 关闭）时在游戏主线程 `BGSSaveLoadManager::Save("SOS-MemGuard-<时间戳>")` 写正式存档（不是快速存档或自动存档），再 `DebugMessageBox` 弹中英双语提示请玩家重启；`g_latched` 保证一次越线只存一次、两次存档间隔 60 s、回落到阈值 −5% 才重新武装、读档中不存。
+- 为什么需要它：引擎把幻化用到的几何长期留在模型缓存里（约 5 MB/次构建、约 12 MB/每个新部件），插件没有释放接口；长会话反复换装会把进程推到几十 GB 后在任意分配点崩溃。兜底只保证崩之前有一份正式存档。
+- 新增**生成幻化的槽位策略**设置（`[Customization] EspOutfitPolicy`，默认 `XXXO`）：`EspOutfits.cpp` 删掉写死的 `kPolicy`，生成时用设置页选定的策略，未知值经 `NormalizePolicyCode()` 回落 `XXXO`；ESP 页显示当前会用的策略，已存在的幻化不受影响。
+- 界面：设置页新增「闪退兜底」段（0–100 滑杆 + 当前整机占用显示 + 说明）与「套装生成 → 槽位策略」下拉；新增 8 条 UI 文案进内置词典（现 372 条）与两份翻译文件。
+- 构建：CMake 给 MSVC Release 加 `/Zi` 与链接 `/DEBUG /OPT:REF /OPT:ICF`，产出 `OutfitSystemNG.pdb`（42,201,088 B）放进 `dist/SKSE/Plugins/`，不进安装包。
+- 守卫：新增 `tests/memguard.ps1`（35 条断言）；38 个脚本 37 PASS（`skse_listener_replay.ps1` 需游戏日志跳过）。DLL 2,332,672 B / `490E42FD21B29768A954231FBB44C8D86DD183DD81E1997F60B564018DA598C8` / 1.5.93.0。
+- 成品包 SkyrimOutfitSystemNG-1.5.93.zip（1,473,919 B / `C0D16A539A21332CFD407F8AD769531C0D4FF1FB30F9E5B245D1187D56BF26E7`）。

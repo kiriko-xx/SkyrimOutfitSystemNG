@@ -1,4 +1,21 @@
-## 1.5.92 最新交付准备（2026-11-27）
+## 1.5.93 最新交付准备（2026-11-29）
+
+**验证状态（1.5.93）**：用户 m03981「测试通过，打个完整包，上传到GitHub」。本版只加两个设置项与配套界面/日志：引擎侧的幻化逻辑（钩子安装、隐藏真甲、显示集挂载、槽位策略求值、健康检查）与 1.5.92 完全一致，1.5.89–1.5.92 的实机结论继续有效。
+
+| 最终产物复核项 | 状态 |
+| --- | --- |
+| DLL 大小 / SHA256 / FileVersion | 2,332,672 字节；`490E42FD21B29768A954231FBB44C8D86DD183DD81E1997F60B564018DA598C8`；`1.5.93.0`（干净重建产物，dist 与 build/Release 逐字节一致） |
+| 调试符号 | `dist/SKSE/Plugins/OutfitSystemNG.pdb` 42,201,088 字节，与上面这份 DLL 严格匹配；不进安装包，只随源码仓库提供 |
+| 静态守卫 | 38 个 `tests/*.ps1`：37 PASS，仅 `skse_listener_replay.ps1` 因构建机没有游戏日志跳过（新增 `tests/memguard.ps1`，35 条断言） |
+| 干净重建 | `build/build_1_5_93_memguard_clean.bat`（MSBuild `/t:Rebuild`）：`CFG_EXIT=0` / `CLEAN_EXIT=0`，0 error，唯一警告是既有的 MSB8028 |
+| 翻译文件 | 词典 372 条 UI 文本 ↔ 两份 txt 各 372 行逐条对齐（本版新增 8 条） |
+
+- **本版改动面**：新增 `src/cpp/MemoryGuard.{h,cpp}`；`src/core/Settings.h` / `Settings.cpp`（`espOutfitPolicy`、`autoSaveMemoryPercent` 及 INI 读写与回落）、`src/core/EspOutfits.cpp` / `.h`（生成器改读设置的槽位策略）、`src/cpp/main.cpp`（`Tick()` 与 `Reset()` 挂载）、`src/cpp/MenuUI.cpp`（设置页「闪退兜底」段 + 「套装生成」策略下拉 + ESP 页提示）、`src/cpp/include/MenuOutfitEditor.h` 与 `src/cpp/MenuOutfitEditor.cpp`（`PolicyLabelText()`）、`src/cpp/I18n.cpp` 与两份翻译、`CMakeLists.txt`（Release 加 `/Zi` 与 `/DEBUG` 产 pdb）、`tests/memguard.ps1`、`dist/SKSE/Plugins/SkyrimOutfitSystemNG.ini`（两个新键）。引擎侧零改动。
+- **兼容性**：新增的取样只调 Win32 `GlobalMemoryStatusEx`，不 hook 引擎、不加地址库 ID；槽位策略复用既有的 12 条策略码与 `NormalizePolicyCode()`，未知/空值回落 `XXXO`（= 1.5.92 的写死值），所以旧配置与旧幻化数据的行为不变。
+- **回退**：装 1.5.92 的成品包即可回到完全没有兜底与策略下拉的上一版（幻化行为一致）；把 `[Safety] AutoSaveMemoryPercent` 设 0 也能只关兜底而保留其它改动。
+- **已知限制**：兜底是止损不是修复 —— 越过阈值后每次换装仍会继续占用内存（引擎模型缓存约 5 MB/次构建、约 12 MB/新部件，插件无法释放），看到提示后应尽快重启。
+
+## 1.5.92 交付准备（历史，被 1.5.93 取代）
 
 **验证状态（1.5.92）**：用户 m15455「测试功能正常」。本版只改界面与语言，引擎侧（钩子安装、隐藏真甲、显示集挂载、策略、健康检查）与 1.5.91 完全一致，1.5.89–1.5.91 的实机结论（SE 1.5.97 / AE 1.6.1170 幻化正常、不再 CTD）继续有效。
 

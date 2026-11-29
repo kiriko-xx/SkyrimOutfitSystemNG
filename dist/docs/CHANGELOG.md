@@ -1,3 +1,18 @@
+## [1.5.93] - 2026-11-29
+
+### 加：闪退兜底（整机内存阈值 → 正式存档）、生成幻化可选槽位策略（m03781）
+
+**用户原话**：「继1.5.92之后开条新的1.5.93跟原来的独立：做个幻化CTD兜底机制，在设置中可以设置当总内存占用达到多少时进行自动存档，默认值80%。也就是当你电脑的内存占用包括游戏包括其他应用程序总占用达到80%时自动存档，设置到0则表示关闭此功能。设置中新增个设置，可以选择"从ESP生成套装"时生成的套装使用的"槽位策略"。」
+
+- **闪退兜底**：新增 `src/cpp/MemoryGuard.{h,cpp}`。`Tick()` 挂在 11 ms 唤醒回调（`main.cpp` 的 `WakeRefreshQueues`）上，2 秒取样一次 `GlobalMemoryStatusEx` 的 `dwMemoryLoad`（整机物理内存占用，含游戏与所有其他程序）；达到 `[Safety] AutoSaveMemoryPercent`（默认 80，`std::clamp(0,100)`，0 = 关闭）时，在 `SKSE::GetTaskInterface()->AddTask` 里调 `BGSSaveLoadManager::GetSingleton()->Save("SOS-MemGuard-<时间戳>")` 写正式存档，再 `RE::DebugMessageBox` 弹中英双语提示。保护：`g_latched` 保证一次越线只存一次、两次存档间隔 `60'000` ms、回落到阈值 −5% 才重新武装、`GameState::IsLoading()` 时不解算不存。`RevertCallback` 里 `Reset()`。
+- **原因**：引擎把每个新部件的几何永久留在 `BSModelDB`（约 5 MB/次构建、约 12 MB/新部件），本插件无法释放，长会话反复换装会把进程推到几十 GB 后在任意分配点崩溃。兜底只保证崩之前有一份正式存档，不改变增长本身。
+- **生成幻化的槽位策略**：`EspOutfits.cpp` 删掉写死的 `static constexpr auto kPolicy = "XXXO"`，改读 `SOS::Settings::Get().espOutfitPolicy`（新设置 `[Customization] EspOutfitPolicy`，默认 `XXXO`，未知码经 `NormalizePolicyCode()` 回落 XXXO）；`create_outfit_preset(..., policy.c_str(), ...)`，confirmed 日志带上 `policy=`。
+- **界面**：设置页新增「闪退兜底」段（`SliderInt` 0–100 + 当前整机占用显示 + 两行说明，`I18n::T` 中英）；「套装生成」段新增策略下拉，标签复用编辑器同一份表（`MenuOutfitEditor` 新导出 `const char* PolicyLabelText(const std::string&)`），ESP 页顶部显示「生成的幻化使用设置页里选的槽位策略：%s」。
+- **i18n**：`kDictionary` 加 8 条（现 372 条），`interface/translations` 两份 txt 同步（372 行），`tests/i18n_translation_files.ps1` 通过。
+- **构建**：CMake 给 MSVC Release 加 `/Zi` 与链接 `/DEBUG /OPT:REF /OPT:ICF`，产出 `OutfitSystemNG.pdb`（42,201,088 B），复制到 `dist/SKSE/Plugins/`，不进安装包。
+- **守卫测试**：新增 `tests/memguard.ps1`（35 条断言：两个设置的默认值与 INI 往返、生成器不再写死策略、兜底取样/存档/节流/读档保护、`main.cpp` 的挂载点、两处界面接线）；全量 38 个脚本 37 PASS（`skse_listener_replay.ps1` 需游戏日志，环境性跳过）。
+- **产物**：DLL 2,332,672 B / `490E42FD21B29768A954231FBB44C8D86DD183DD81E1997F60B564018DA598C8` / 1.5.93.0。
+
 ## [1.5.92] - 2026-11-27
 
 ### 改：自动语言跟菜单语言、槽位冲突点名占位件、幻化页自动焦点（m15096 / m15455）
