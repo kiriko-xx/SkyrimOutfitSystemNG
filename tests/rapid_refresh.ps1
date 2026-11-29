@@ -522,7 +522,7 @@ Assert-Contains $patches 'std::unordered_set<RE::FormID> g_distinctNativePieces;
 Assert-Contains $patches 'g_distinctNativePieces.insert(a_piece);' 'every substituted piece lands in that set'
 Assert-Contains $hpp 'std::size_t DistinctNativePieces();' 'the count is readable from outside'
 Assert-Contains $patches 'std::size_t DistinctNativePieces() {' 'the count is defined'
-Assert-Contains $features 'distinct illusion piece(s) built ({:.1f} MB each).' 'the memory line carries the piece count and the cost per piece'
+Assert-Contains $features 'distinct illusion piece(s) built ({:.1f} MB each), budget' 'the memory line carries the piece count and the cost per piece'
 Assert-Contains $features 'Hooking::CustomSkinPlayer::DistinctNativePieces()' 'the memory line reads the real count'
 Assert-Contains $features 'Memory: private {:.1f} MB with {} distinct illusion piece(s) built.' 'the watch line names the real budget'
 $countAt = $features.IndexOf('Hooking::CustomSkinPlayer::DistinctNativePieces()')
@@ -532,10 +532,49 @@ if ($countAt -lt 0 -or $memAt -lt 0 -or $countAt -gt $memAt) {
     $failures++
 }
 
+# 4r) 1.5.116: the cost is per distinct piece and never returned, and the cell-change run
+# proved it is not freed on its own (private 20.6 -> 28.7 GB, 688 pieces, then the crash).
+# So the session gets a byte budget: past it the pass keeps building the worn gear, the
+# game writes a normal save and a message box asks for a restart. Quick and auto saves are
+# explicitly not what the player asked for.
+$settings = Read-RepoFile 'src/core/Settings.h'
+$settingsCpp = Read-RepoFile 'src/core/Settings.cpp'
+Assert-Contains $settings 'int budgetMb{ 4096 };' 'the budget has a default in megabytes'
+Assert-Contains $settings 'int ramPercent{ 85 };' 'the machine cap has a default'
+Assert-Contains $settings 'bool budgetSave{ true };' 'the save before the warning is on by default'
+Assert-Contains $settingsCpp 'ini.GetLongValue("Memory", "BudgetMb"' 'the budget is read from the ini'
+Assert-Contains $settingsCpp 'ini.GetBoolValue("Memory", "BudgetSave"' 'the save switch is read from the ini'
+Assert-Contains $settingsCpp 'ini.SetLongValue("Memory", "BudgetMb"' 'the budget is written back to the ini'
+Assert-Contains $hpp 'bool MemoryBudgetSpent();' 'the pass can ask whether the budget is gone'
+Assert-Contains $hpp 'std::size_t BudgetGatedPieces();' 'the count of gated pieces is readable'
+Assert-Contains $hpp 'double BudgetLimitMb();' 'the limit is readable for the log'
+Assert-Contains $patches 'bool MemoryBudgetSpent() {' 'the budget check is defined'
+Assert-Contains $patches 'K32GetProcessMemoryInfo' 'the budget measures this process, not the machine'
+Assert-Contains $patches 'GlobalMemoryStatusEx' 'the machine cap needs the real physical size'
+Assert-Contains $patches 'RE::BGSSaveLoadManager::GetSingleton()' 'the save goes through the game save manager'
+Assert-Contains $patches 'manager->Save(name.c_str());' 'the save is a normal named save'
+Assert-Contains $patches 'tasks->AddTask([name]() {' 'the save and the box run on a task, never inside the pass'
+Assert-Contains $patches 'RE::DebugMessageBox(' 'the player is told in game'
+Assert-Contains $patches 'SOS-Budget-' 'the save name says what it is'
+Assert-Contains $patches 'g_budgetGated.fetch_add(1, std::memory_order_relaxed);' 'a gated piece is counted'
+$gatedAt = @(Select-String -InputObject $patches -Pattern 'g_budgetGated.fetch_add' -AllMatches).Matches.Count
+if ($gatedAt -lt 2) {
+    Write-Output 'FAIL both routes (substitute and attach) have to honour the budget'
+    $failures++
+}
+Assert-Contains $features 'budget {:.1f} MB, {} piece(s) left to the real gear.' 'the memory line carries the budget'
+Assert-Contains $features 'Hooking::CustomSkinPlayer::BudgetLimitMb()' 'the memory line reads the real limit'
+$substGateAt = $patches.IndexOf('if (MemoryBudgetSpent()) {')
+$nativeAt = $patches.IndexOf('if (SOS::Settings::Get().nativeSubstitute) {')
+if ($substGateAt -lt 0 -or $nativeAt -lt 0 -or $substGateAt -gt $nativeAt) {
+    Write-Output 'FAIL the budget has to be checked before the piece is handed to the pass'
+    $failures++
+}
+
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 115) {
-    Write-Output 'FAIL the version is below 1.5.115'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 116) {
+    Write-Output 'FAIL the version is below 1.5.116'
     $failures++
 }
 

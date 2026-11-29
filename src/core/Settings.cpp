@@ -143,6 +143,20 @@ namespace SOS
 			cloneCacheSize = 4096;
 		}
 
+		budgetMb = static_cast<int>(ini.GetLongValue("Memory", "BudgetMb", budgetMb));
+		if (budgetMb < 0) {
+			budgetMb = 0;
+		} else if (budgetMb > 60000) {
+			budgetMb = 60000;
+		}
+		ramPercent = static_cast<int>(ini.GetLongValue("Memory", "RamPercent", ramPercent));
+		if (ramPercent < 10) {
+			ramPercent = 10;
+		} else if (ramPercent > 100) {
+			ramPercent = 100;
+		}
+		budgetSave = ini.GetBoolValue("Memory", "BudgetSave", budgetSave);
+
 		compatAdvancedNudityDetection = ini.GetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		compatProceduralArmorDamage = ini.GetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		autoResetSmp = ini.GetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);
@@ -285,6 +299,9 @@ namespace SOS
 
 		ini.SetBoolValue("Debug", "CloneCache", cloneCache);
 		ini.SetLongValue("Debug", "CloneCacheSize", cloneCacheSize);
+		ini.SetLongValue("Memory", "BudgetMb", budgetMb);
+		ini.SetLongValue("Memory", "RamPercent", ramPercent);
+		ini.SetBoolValue("Memory", "BudgetSave", budgetSave);
 		ini.SetBoolValue("Compatibility", "AdvancedNudityDetection", compatAdvancedNudityDetection);
 		ini.SetBoolValue("Compatibility", "ProceduralArmorDamage", compatProceduralArmorDamage);
 		ini.SetBoolValue("Compatibility", "AutoResetSMP", autoResetSmp);

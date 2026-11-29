@@ -178,6 +178,29 @@ namespace SOS
 		// 13 GB again. The least recently used entry is dropped first.
 		int cloneCacheSize{ 128 };
 
+		// [Memory] - 1.5.116. The engine keeps the geometry of every distinct
+		// illusion piece it has built for the session and never gives it back:
+		// 4.8 MB per build, about 12 MB per new piece (the third and the first
+		// person model are both built), and the same piece is free the second time.
+		// A player who cycles through a big list therefore walks the process into
+		// the 30 GB range, where every crash this plugin has chased land - the
+		// game is out of memory, not out of patience. Nothing in CommonLibSSE-NG
+		// can release that cache (BSModelDB only offers Demand), so the only safe
+		// answer is to stop building: this is the session budget in MB above the
+		// private bytes the session started with.
+		int budgetMb{ 4096 };
+
+		// [Memory] - the budget is also capped to this percentage of physical RAM,
+		// whichever of the two is lower. A small machine runs out sooner than the
+		// MB above claims; a big one is still held by the MB value.
+		int ramPercent{ 85 };
+
+		// [Memory] - when the budget is spent, write a normal save (the same kind
+		// the save menu writes, not a quicksave or autosave) and show a message box
+		// before the illusion falls back to the real gear. See AnnounceMemoryBudget
+		// in Patches.cpp.
+		bool budgetSave{ true };
+
 		// [Compatibility] - targeted integrations with mods that ask the game what
 		// the player is wearing. The generic Papyrus "perception" hooks were
 		// removed: no installed mod called them.

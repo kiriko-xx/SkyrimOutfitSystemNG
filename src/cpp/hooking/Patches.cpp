@@ -28,6 +28,14 @@
 
 #include <SKSE/SKSE.h>
 
+// 1.5.116: the memory budget reads the process footprint and the machine's RAM,
+// then writes a normal save and shows a message box when the budget is spent.
+#include "RE/B/BGSSaveLoadManager.h"
+#include "RE/M/Misc.h"
+#include <Windows.h>
+#include <psapi.h>
+#include <cstdio>
+
 namespace Hooking {
     SKSE::Trampoline* g_localTrampoline = nullptr;
     SKSE::Trampoline* g_branchTrampoline = nullptr;
@@ -85,6 +93,23 @@ namespace Hooking {
     // spent per distinct piece (~5 MB of engine geometry that is never returned), so this
     // number, not the rebuild counter, is what the memory line has to be read against.
     std::unordered_set<RE::FormID> g_distinctNativePieces;
+
+    // 1.5.116: the session memory budget. The engine keeps the geometry of every
+    // distinct piece it built for the session (4.8 MB per build, ~12 MB per new
+    // piece - 3rd and 1st person are built separately, a repeated piece is free),
+    // and nothing in CommonLibSSE-NG can hand it back: BSModelDB only offers Demand,
+    // and the release queue those nodes eventually feed is the very queue the last
+    // dozen crash logs die in. So the plugin stops building instead of cleaning up.
+    std::atomic_bool g_budgetSpent{ false };
+    std::atomic_bool g_budgetAnnounced{ false };
+    std::atomic<unsigned long long> g_budgetBaseline{ 0 };
+    std::atomic<unsigned long long> g_budgetLimit{ 0 };
+    std::atomic<unsigned long long> g_budgetGated{ 0 };
+    std::atomic<std::int64_t> g_budgetNextCheckMs{ 0 };
+
+    constexpr unsigned long long kBudgetMegabyte = 1024ull * 1024ull;
+    // Measured 1.5.115: 688 distinct pieces grew private memory by 8.0 GB.
+    constexpr double kMbPerNewPiece = 12.0;
 
     std::int64_t SubstituteNowMs() {
         using namespace std::chrono;
@@ -2045,6 +2070,141 @@ namespace Hooking {
             }
             tasks->AddTask([]() { DrainAttachPending(); });
         }
+        namespace {
+            unsigned long long TotalPhysicalMb() {
+                MEMORYSTATUSEX status{};
+                status.dwLength = sizeof(status);
+                if (GlobalMemoryStatusEx(&status)) {
+                    return status.ullTotalPhys / kBudgetMegabyte;
+                }
+                return 0;
+            }
+
+            unsigned long long PrivateBytesNow() {
+                PROCESS_MEMORY_COUNTERS_EX counters{};
+                counters.cb = sizeof(counters);
+                if (K32GetProcessMemoryInfo(GetCurrentProcess(),
+                        reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters))) {
+                    return counters.PrivateUsage;
+                }
+                return 0;
+            }
+
+            std::string BudgetSaveName() {
+                SYSTEMTIME now{};
+                GetLocalTime(&now);
+                char buffer[64]{};
+                std::snprintf(buffer, sizeof(buffer), "SOS-Budget-%04u%02u%02u-%02u%02u%02u",
+                    static_cast<unsigned>(now.wYear), static_cast<unsigned>(now.wMonth), static_cast<unsigned>(now.wDay),
+                    static_cast<unsigned>(now.wHour), static_cast<unsigned>(now.wMinute), static_cast<unsigned>(now.wSecond));
+                return std::string(buffer);
+            }
+
+            // Runs on a task, never inside the armour pass: the save walks the whole world,
+            // and the pass is in the middle of rebuilding a biped.
+            void AnnounceMemoryBudget(unsigned long long a_bytes, std::size_t a_distinct) {
+                if (g_budgetAnnounced.exchange(true, std::memory_order_relaxed)) {
+                    return;
+                }
+                const auto limitMb = static_cast<double>(g_budgetLimit.load(std::memory_order_relaxed)) / kBudgetMegabyte;
+                LOG(warn,
+                    "Budget: private {:.1f} MB reached the session illusion budget of {:.1f} MB after {} distinct piece(s). The illusion now shows the real gear, so no new geometry is built and the process stops growing; restart the game for a fresh budget.",
+                    static_cast<double>(a_bytes) / kBudgetMegabyte, limitMb, a_distinct);
+                if (!SOS::Settings::Get().budgetSave) {
+                    LOG(warn, "Budget: BudgetSave is off, so nothing was written; the player has to save by hand.");
+                    return;
+                }
+                auto* tasks = SKSE::GetTaskInterface();
+                if (!tasks) {
+                    LOG(warn, "Budget: no task interface, so the save and the message box were dropped.");
+                    return;
+                }
+                const auto name = BudgetSaveName();
+                tasks->AddTask([name]() {
+                    if (auto* manager = RE::BGSSaveLoadManager::GetSingleton()) {
+                        LOG(warn, "Budget: writing the normal save \"{}\" before the warning.", name);
+                        manager->Save(name.c_str());
+                    } else {
+                        LOG(warn, "Budget: the save manager was not available, so nothing was written; save by hand before restarting.");
+                    }
+                    RE::DebugMessageBox(
+                        "SkyrimOutfitSystemNG: this session has used up its illusion memory budget.\n"
+                        "A normal save has been written to the save list, and the illusion now shows the real gear.\n"
+                        "Please restart the game to get a fresh budget.\n\n"
+                        "SkyrimOutfitSystemNG\uff1a\u672c\u5c40\u5e7b\u5316\u6a21\u578b\u5185\u5b58\u9884\u7b97\u5df2\u7528\u5b8c\uff0c\u5df2\u5199\u5165\u4e00\u4efd\u6b63\u5f0f\u5b58\u6863\uff1b\u5e7b\u5316\u6682\u65f6\u6539\u56de\u663e\u793a\u539f\u7248\u88c5\u5907\uff0c\u8bf7\u91cd\u542f\u6e38\u620f\u540e\u518d\u7ee7\u7eed\u3002");
+                });
+            }
+        }// namespace
+
+        bool MemoryBudgetSpent() {
+            if (g_budgetSpent.load(std::memory_order_relaxed)) {
+                return true;
+            }
+            // Reading the process footprint costs more than the decision, and the armour
+            // pass runs once per piece per rebuild, so a quarter of a second is plenty.
+            const auto now = SubstituteNowMs();
+            if (now < g_budgetNextCheckMs.load(std::memory_order_relaxed)) {
+                return false;
+            }
+            g_budgetNextCheckMs.store(now + 250, std::memory_order_relaxed);
+
+            auto limit = g_budgetLimit.load(std::memory_order_relaxed);
+            if (limit == 0) {
+                const auto baseline = PrivateBytesNow();
+                if (baseline == 0) {
+                    return false;
+                }
+                const auto& settings = SOS::Settings::Get();
+                const auto ramMb = TotalPhysicalMb();
+                const auto percent = static_cast<unsigned>(std::clamp(settings.ramPercent, 10, 100));
+                const auto ramCap = ramMb != 0 ? ramMb * percent / 100ull * kBudgetMegabyte : 0ull;
+                const auto allowance = static_cast<unsigned long long>(std::max(0, settings.budgetMb)) * kBudgetMegabyte;
+                auto computed = allowance != 0 ? baseline + allowance : ramCap;
+                if (ramCap != 0 && computed > ramCap) {
+                    computed = ramCap;// never plan past the machine
+                }
+                const auto floorBytes = baseline + 512ull * kBudgetMegabyte;
+                if (computed < floorBytes) {
+                    computed = floorBytes;// a handful of pieces, whatever the ini says
+                }
+                g_budgetBaseline.store(baseline, std::memory_order_relaxed);
+                g_budgetLimit.store(computed, std::memory_order_relaxed);
+                limit = computed;
+                const auto headroomMb = static_cast<double>(computed - baseline) / kBudgetMegabyte;
+                LOG(warn,
+                    "Budget: this session starts at {:.1f} MB private. The illusion budget is {:.1f} MB ({} MB of headroom, {}% of {} MB of RAM) - about {} more new piece(s) at {:.1f} MB each. Past it the illusion shows the real gear, a normal save is written and a message box asks for a restart.",
+                    static_cast<double>(baseline) / kBudgetMegabyte, static_cast<double>(computed) / kBudgetMegabyte, headroomMb,
+                    percent, ramMb, static_cast<unsigned long long>(headroomMb / kMbPerNewPiece), kMbPerNewPiece);
+            }
+
+            const auto bytes = PrivateBytesNow();
+            if (bytes == 0 || bytes < limit) {
+                return false;
+            }
+            if (g_budgetSpent.exchange(true, std::memory_order_relaxed)) {
+                return true;
+            }
+            AnnounceMemoryBudget(bytes, g_distinctNativePieces.size());
+            return true;
+        }
+
+        std::size_t BudgetGatedPieces() {
+            return static_cast<std::size_t>(g_budgetGated.load(std::memory_order_relaxed));
+        }
+
+        double BudgetLimitMb() {
+            const auto limit = g_budgetLimit.load(std::memory_order_relaxed);
+            return limit != 0 ? static_cast<double>(limit) / kBudgetMegabyte : 0.0;
+        }
+
+        void ResetMemoryBudget() {
+            if (g_budgetSpent.load(std::memory_order_relaxed)) {
+                return;// once spent, a reloaded ini must not hand the session a new budget
+            }
+            g_budgetLimit.store(0, std::memory_order_relaxed);
+            g_budgetNextCheckMs.store(0, std::memory_order_relaxed);
+        }
+
             std::size_t DistinctNativePieces() {
             return g_distinctNativePieces.size();
         }
@@ -2072,6 +2232,14 @@ namespace Hooking {
             using namespace CustomSkinPlayer;
             if (!a_armor || !a_actor) return a_armor;
             if (!ShouldOverrideSkinning(a_actor)) return a_armor;
+            // 1.5.116: the budget is spent. Handing the pass an outfit piece builds new
+            // geometry the engine will keep for the rest of the session, which is what
+            // walks the process into the crashes; leaving the worn piece alone builds
+            // only what the player already wears, so the session stops growing.
+            if (MemoryBudgetSpent()) {
+                g_budgetGated.fetch_add(1, std::memory_order_relaxed);
+                return a_armor;
+            }
             auto svc = outfit_service_get_singleton_ptr();
             auto outfit = svc->inner().current_outfit_ptr(a_actor->GetFormID());
             if (!outfit) return a_armor;
@@ -2150,6 +2318,12 @@ namespace Hooking {
                     // 1.5.82 on was invisible). The deferred queue only asks for a rebuild
                     // if that pass has not been seen for this actor.
                     MarkAttachPending(actor);
+                    return a_armor;
+                }
+                // 1.5.116: see SubstituteForModel; the same gate has to hold for the
+                // attaching route, which spends the same engine geometry per piece.
+                if (MemoryBudgetSpent()) {
+                    g_budgetGated.fetch_add(1, std::memory_order_relaxed);
                     return a_armor;
                 }
                 if (SOS::Settings::Get().nativeSubstitute) {

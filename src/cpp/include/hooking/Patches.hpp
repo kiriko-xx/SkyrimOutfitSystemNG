@@ -137,6 +137,22 @@ namespace Hooking {
         // 1973 distinct pieces cost ten gigabytes. Reading it next to the private bytes in
         // the per-rebuild memory line makes that visible without another test run.
         std::size_t DistinctNativePieces();
+
+        // 1.5.116: true once this session has spent its illusion memory budget. The armour
+        // pass then leaves the real armour visible instead of handing the engine a new outfit
+        // piece, so no new geometry is built and the process stops growing (see Settings::budgetMb
+        // for why the cache cannot be released instead).
+        bool MemoryBudgetSpent();
+
+        // 1.5.116: how many armour pass decisions the budget has turned into "show the real
+        // piece". Printed on the memory line so a log shows the cap doing its job.
+        std::size_t BudgetGatedPieces();
+
+        // 1.5.116: the budget in MB, 0 until the first armour pass has computed it.
+        double BudgetLimitMb();
+
+        // 1.5.116: rebuilds the budget from the ini. Called after the settings are reloaded.
+        void ResetMemoryBudget();
     }
 
     namespace FixEquipConflictCheck {

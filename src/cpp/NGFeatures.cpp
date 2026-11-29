@@ -273,10 +273,11 @@ namespace SOS::Features
 			const auto distinctPieces = Hooking::CustomSkinPlayer::DistinctNativePieces();
 			const auto perPiece = (distinctPieces > 0 && sinceFirst > 0.0) ? sinceFirst / static_cast<double>(distinctPieces) : 0.0;
 			SKSE::log::debug(
-				"Memory: rebuild #{} {:08X} private {:.1f} MB ({:+.1f} MB this rebuild, {:+.1f} MB since #1), working set {:.1f} MB, peak private {:.1f} MB, {} distinct illusion piece(s) built ({:.1f} MB each).",
+				"Memory: rebuild #{} {:08X} private {:.1f} MB ({:+.1f} MB this rebuild, {:+.1f} MB since #1), working set {:.1f} MB, peak private {:.1f} MB, {} distinct illusion piece(s) built ({:.1f} MB each), budget {:.1f} MB, {} piece(s) left to the real gear.",
 				seq, a_actor->GetFormID(), static_cast<double>(memory.privateBytes) / kMb, thisRebuild, sinceFirst,
 				static_cast<double>(memory.workingSet) / kMb, static_cast<double>(memory.peakPrivate) / kMb,
-				distinctPieces, perPiece);
+				distinctPieces, perPiece, Hooking::CustomSkinPlayer::BudgetLimitMb(),
+				Hooking::CustomSkinPlayer::BudgetGatedPieces());
 			// The game starts failing to hand memory back somewhere around three quarters of
 			// the machine, and every failure below that shows up as an unrelated null read in
 			// the renderer or in a deferred release. Say it once per gigabyte so a log that
