@@ -54,7 +54,8 @@ namespace SOS::EspOutfits
 	std::string SlotNumbers(std::uint32_t a_mask);
 	std::string BaseNameFor(const std::string& a_plugin);
 	// Planning does not write. Applying revalidates the exact previewed records
-	// and never replaces an existing preset. All new presets use XXXO policy.
+	// and never replaces an existing preset. New presets take the slot policy
+	// chosen on the settings page ([Customization] EspOutfitPolicy, default XXXO).
 	Preview PreviewFromPlugin(const std::string& a_plugin);
 	Result ApplyPreview(const Preview& a_preview, bool a_favorite);
 }

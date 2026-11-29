@@ -118,6 +118,18 @@ namespace SOS
 		bool quickslotsEnabled{ true };
 		bool extraLogging{ false };
 
+		// [Safety] - 1.5.93 crash guard. The engine keeps the geometry of every
+		// distinct illusion piece it builds for the session (about 5 MB per build,
+		// 12 MB per new piece) and never gives it back, so a session that keeps
+		// switching outfits walks the process into the tens of gigabytes and then
+		// dies wherever the next allocation lands. Nothing inside the plugin can
+		// release that cache (BSModelDB only offers Demand), so the guard is a
+		// stop-loss instead: when the physical memory of the whole machine - this
+		// game plus every other program - is this full, the plugin writes a normal
+		// save and tells the player to restart before the crash takes the session
+		// with it. 0 turns the guard off.
+		int autoSaveMemoryPercent{ 80 };
+
 		// [UI] - "auto" follows the language chosen on the SKSE Menu Framework
 		// settings page (the [Fonts] switches in SKSEMenuFramework.ini), "en"
 		// forces English, "zh" forces Chinese (falls back to English when no CJK
@@ -146,6 +158,15 @@ namespace SOS
 		// [Customization] - outfits generated from a plugin are marked as
 		// favourites so they are easy to find in the list afterwards.
 		bool espOutfitAutoFavorite{ true };
+
+		// [Customization] - 1.5.93. The slot policy every preset created by
+		// "Generate outfits from a plugin" gets. The generator used to write the
+		// literal "XXXO" (require equipped) into every preset, which is why a
+		// generated outfit shows nothing while the player is naked and everything
+		// once any slot is worn - the most surprising part of the feature. The
+		// value is a built-in policy code; anything the policy table does not know
+		// falls back to "XXXO" while the ini is read, so an old file keeps working.
+		std::string espOutfitPolicy{ "XXXO" };
 
 		// plugin name -> local form id. This is the legacy list of the ini: it is
 		// moved into the golden item store once (see goldenIniMigrated) and is empty

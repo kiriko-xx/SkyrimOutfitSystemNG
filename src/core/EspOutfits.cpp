@@ -4,6 +4,7 @@
 #include "core/EspOutfitNames.h"
 #include "core/OutfitService.h"
 #include "core/PluginScan.h"
+#include "core/Settings.h"
 #include "core/SlotRules.h"
 
 #include <RE/Skyrim.h>
@@ -17,8 +18,6 @@
 
 namespace SOS::EspOutfits
 {
-	static constexpr auto kPolicy = "XXXO";  // require equipped
-
 	std::vector<PluginSummary> PluginsWithArmor()
 	{
 		std::vector<PluginSummary> out;
@@ -223,6 +222,10 @@ namespace SOS::EspOutfits
 		Result result;
 		auto guard = outfit_service_get_mut_singleton_ptr();
 		auto& service = guard->inner();
+		// 1.5.93: the policy is a setting instead of the literal "XXXO" this
+		// function used to write. Settings::Load keeps it a canonical built-in
+		// code, so the store sees exactly what the settings page shows.
+		const std::string policy = SOS::Settings::Get().espOutfitPolicy;
 		for (const auto& outfit : a_preview.outfits) {
 			if (service.has_outfit(outfit.name.c_str())) {
 				++result.skipped;
@@ -245,14 +248,14 @@ namespace SOS::EspOutfits
 				chosen.push_back(armor);
 			}
 			if (chosen.empty() || chosen.size() != outfit.pieces.size() ||
-				!service.create_outfit_preset(outfit.name, chosen, kPolicy, {}, a_favorite)) {
+				!service.create_outfit_preset(outfit.name, chosen, policy.c_str(), {}, a_favorite)) {
 				++result.skipped;
 				SKSE::log::warn("ESP outfits: skipped invalid preset [{}] '{}'", a_preview.plugin, outfit.name);
 				continue;
 			}
 			result.names.push_back(outfit.name);
 		}
-		SKSE::log::info("ESP outfits: confirmed [{}] created={} skipped={}", a_preview.plugin, result.names.size(), result.skipped);
+		SKSE::log::info("ESP outfits: confirmed [{}] created={} skipped={} policy={}", a_preview.plugin, result.names.size(), result.skipped, policy);
 		return result;
 	}
 }

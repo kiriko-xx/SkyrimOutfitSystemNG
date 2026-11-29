@@ -1,6 +1,7 @@
 #include "core/Settings.h"
 
 #include "core/GoldenItems.h"
+#include "core/Policy.h"
 
 #include <algorithm>
 
@@ -148,6 +149,17 @@ namespace SOS
 		quickPickerHeight = std::clamp(quickPickerHeight, 240, 4096);
 
 		espOutfitAutoFavorite = ini.GetBoolValue("Customization", "EspOutfitAutoFavorite", espOutfitAutoFavorite);
+		if (const char* policy = ini.GetValue("Customization", "EspOutfitPolicy", espOutfitPolicy.c_str())) {
+			espOutfitPolicy = policy;
+		}
+		// The ini may hold a localized label or a code; store the canonical code so
+		// the generator never has to normalise it per outfit.
+		espOutfitPolicy = NormalizePolicyCode(espOutfitPolicy);
+		if (espOutfitPolicy.empty()) {
+			espOutfitPolicy = "XXXO";
+		}
+		autoSaveMemoryPercent = static_cast<int>(ini.GetLongValue("Safety", "AutoSaveMemoryPercent", autoSaveMemoryPercent));
+		autoSaveMemoryPercent = std::clamp(autoSaveMemoryPercent, 0, 100);
 		setDefaultSlotPolicies = ini.GetBoolValue("Customization", "NewOutfitSetDefaultSlotPolicies", setDefaultSlotPolicies);
 		if (const char* base = ini.GetValue("Customization", "NewOutfitDefaultBasePolicy", defaultBasePolicy.c_str())) {
 			defaultBasePolicy = base;
@@ -182,8 +194,8 @@ namespace SOS
 		}
 
 		publishGolden();
-		SKSE::log::debug("Settings: loaded {} (extra logging: {}, base policy: {}, golden items: {}).",
-			path.string(), extraLogging, defaultBasePolicy, golden.size());
+		SKSE::log::debug("Settings: loaded {} (extra logging: {}, base policy: {}, ESP policy: {}, auto save at {} % memory, golden items: {}).",
+			path.string(), extraLogging, defaultBasePolicy, espOutfitPolicy, autoSaveMemoryPercent, golden.size());
 		InvalidateResolvedForms();
 	}
 
@@ -252,6 +264,8 @@ namespace SOS
 		ini.SetLongValue("UI", "QuickPickerWidth", quickPickerWidth);
 		ini.SetLongValue("UI", "QuickPickerHeight", quickPickerHeight);
 		ini.SetBoolValue("Customization", "EspOutfitAutoFavorite", espOutfitAutoFavorite);
+		ini.SetValue("Customization", "EspOutfitPolicy", espOutfitPolicy.c_str());
+		ini.SetLongValue("Safety", "AutoSaveMemoryPercent", autoSaveMemoryPercent);
 		ini.SetBoolValue("Compatibility", "GoldenItemsMigrated", goldenIniMigrated);
 		ini.SetBoolValue("Customization", "NewOutfitSetDefaultSlotPolicies", setDefaultSlotPolicies);
 		ini.SetValue("Customization", "NewOutfitDefaultBasePolicy", defaultBasePolicy.c_str());

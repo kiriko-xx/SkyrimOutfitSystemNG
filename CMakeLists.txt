@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(SkyrimOutfitSystemNG VERSION 1.5.92 LANGUAGES CXX)
+project(SkyrimOutfitSystemNG VERSION 1.5.93 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,14 @@ target_compile_options(SkyrimOutfitSystemNG PRIVATE
     /utf-8 /Zc:preprocessor /permissive-
     /wd4200 /wd4244 /wd4267
 )
+
+# 1.5.93: Release builds keep debug information so a crash dump from a test build
+# can be symbolicated. The .pdb is copied next to the DLL in dist/SKSE/Plugins and
+# stays out of the install package.
+if(MSVC)
+    target_compile_options(SkyrimOutfitSystemNG PRIVATE /Zi)
+    target_link_options(SkyrimOutfitSystemNG PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+endif()
 
 target_compile_definitions(SkyrimOutfitSystemNG PRIVATE
     XBYAK_NO_OP_NAMES

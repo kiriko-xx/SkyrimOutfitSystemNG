@@ -899,6 +899,12 @@ namespace SOS::Menu::Editor
 	}
 
 	} // namespace
+
+	const char* PolicyLabelText(const std::string& a_code)
+	{
+		return PolicyLabelFor(a_code);
+	}
+
 	void Render(const std::string& a_outfit, RE::FormID a_target, void (*a_onClose)())
 	{
 		OutfitView view;

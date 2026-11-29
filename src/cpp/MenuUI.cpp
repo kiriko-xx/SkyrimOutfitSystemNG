@@ -20,6 +20,7 @@
 #include "ImGuiApi.h"
 #include "MenuBridge.h"
 #include "MenuOutfitEditor.h"
+#include "MemoryGuard.h"
 #include "compat/ModCompat.h"
 #include "compat/PadCompat.h"
 #include "NGFeatures.h"
@@ -31,6 +32,7 @@
 #include "core/GoldenItems.h"
 #include "core/OutfitService.h"
 #include "core/PluginScan.h"
+#include "core/Policy.h"
 #include "core/Settings.h"
 #include "core/Types.h"
 
@@ -1386,6 +1388,7 @@ namespace SOS::Menu
 				settings.espOutfitAutoFavorite = espFavorite;
 				SaveSettingsThrottled();
 			}
+			IG::TextDisabled(I18n::T("Generated outfits use the slot policy chosen on the settings page: %s", "生成的幻化使用设置页里选的槽位策略：%s"), Editor::PolicyLabelText(settings.espOutfitPolicy));
 			if (g_espOutfitPicker) {
 				IG::SetNextItemWidth(320.0f);
 				IG::InputTextWithHint("##esppluginfilter", I18n::T("Search plugins...", "搜索 ESP..."), g_espOutfitFilter, sizeof(g_espOutfitFilter));
@@ -1788,6 +1791,22 @@ namespace SOS::Menu
 				IG::TextWrapped("%s", g_dataStatus.c_str());
 			}
 
+			IG::SeparatorText(I18n::T("Crash guard", "闪退兜底"));
+			{
+				int percent = settings.autoSaveMemoryPercent;
+				IG::SetNextItemWidth(320.0f);
+				if (IG::SliderInt(I18n::T("Auto-save when the whole computer's memory is this full (%)", "整机内存占用达到该百分比时自动存档（%）"), &percent, 0, 100)) {
+					settings.autoSaveMemoryPercent = std::clamp(percent, 0, 100);
+					SaveSettingsThrottled();
+				}
+				const int load = MemoryGuard::SampleLoadPercent();
+				if (load >= 0) {
+					IG::TextDisabled(I18n::T("Physical memory in use right now: %d %% (the whole computer, this game and every other program).", "当前整机物理内存占用：%d%%（包含本游戏与其他所有程序）。"), load);
+				}
+				IG::TextDisabled(I18n::T("At that point a normal save is written (not a quicksave or an autosave) and a message asks you to restart, so a crash cannot take the session with it. 0 turns it off.", "到达阈值时写入一份正式存档（不是快速存档或自动存档），并弹窗提示重启，避免闪退把进度一起带走。设为 0 表示关闭。"));
+				IG::TextDisabled(I18n::T("The guard is a stop-loss, not a repair: every outfit switch still costs memory after the threshold, so restart soon after that save.", "这是兜底而不是修复：越过阈值后继续换装仍会占用内存，看到提示请尽快重启。"));
+			}
+
 			IG::SeparatorText(I18n::T("Outfit generation", "套装生成"));
 			{
 				bool espFavorite = settings.espOutfitAutoFavorite;
@@ -1795,6 +1814,19 @@ namespace SOS::Menu
 					settings.espOutfitAutoFavorite = espFavorite;
 					Settings::Get().Save();
 				}
+				const std::string policy = settings.espOutfitPolicy;
+				IG::SetNextItemWidth(520.0f);
+				if (IG::BeginCombo(I18n::T("Slot policy of generated outfits", "生成幻化使用的槽位策略"), Editor::PolicyLabelText(policy))) {
+					for (const auto* def : AllPolicies()) {
+						const std::string code = def->code;
+						if (IG::Selectable(Editor::PolicyLabelText(code), code == policy)) {
+							settings.espOutfitPolicy = code;
+							Settings::Get().Save();
+						}
+					}
+					IG::EndCombo();
+				}
+				IG::TextDisabled(I18n::T("The policy decides what is drawn on a slot: the default XXXO shows the outfit only on slots that are really worn.", "策略决定每个槽位画哪件：默认的 XXXO 只在真正穿了装备的槽位显示幻化。"));
 				IG::TextDisabled(I18n::T("Generated outfits take ordinary clothing only: FX-only records, records with no readable name, and records with no model are skipped. Golden items are not filtered.", "生成的幻化预设只收录正常服装：跳过纯 FX 特效、无可读名称或无模型的记录；金件不做这个过滤。"));
 			}
 

@@ -410,6 +410,15 @@ namespace SOS::I18n
 			{ "Removed the %s group.", "已移除 %s 分组。" },
 			{ "<not in this load order>", "<不在当前加载顺序里>" },
 			{ "Removed %s:%s.", "已移除 %s:%s。" },
+			// 1.5.93: crash guard, and the ESP generator's slot policy
+			{ "Generated outfits use the slot policy chosen on the settings page: %s", "生成的幻化使用设置页里选的槽位策略：%s" },
+			{ "Crash guard", "闪退兜底" },
+			{ "Auto-save when the whole computer's memory is this full (%)", "整机内存占用达到该百分比时自动存档（%）" },
+			{ "Physical memory in use right now: %d %% (the whole computer, this game and every other program).", "当前整机物理内存占用：%d%%（包含本游戏与其他所有程序）。" },
+			{ "At that point a normal save is written (not a quicksave or an autosave) and a message asks you to restart, so a crash cannot take the session with it. 0 turns it off.", "到达阈值时写入一份正式存档（不是快速存档或自动存档），并弹窗提示重启，避免闪退把进度一起带走。设为 0 表示关闭。" },
+			{ "The guard is a stop-loss, not a repair: every outfit switch still costs memory after the threshold, so restart soon after that save.", "这是兜底而不是修复：越过阈值后继续换装仍会占用内存，看到提示请尽快重启。" },
+			{ "Slot policy of generated outfits", "生成幻化使用的槽位策略" },
+			{ "The policy decides what is drawn on a slot: the default XXXO shows the outfit only on slots that are really worn.", "策略决定每个槽位画哪件：默认的 XXXO 只在真正穿了装备的槽位显示幻化。" },
 		};
 
 		constexpr std::string_view kFilePrefix = "SkyrimOutfitSystemNG_";

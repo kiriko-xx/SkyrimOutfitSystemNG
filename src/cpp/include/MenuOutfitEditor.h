@@ -20,4 +20,9 @@ namespace SOS::Menu::Editor
 	// Drops the cached armour search results; call it when the outfit set or
 	// the installed plugins changed.
 	void Invalidate();
+
+	// The localized label of a built-in slot policy ("XXXO" -> the sentence the
+	// policy table carries). Shared with the settings page so the generator's
+	// policy reads exactly like the editor's.
+	const char* PolicyLabelText(const std::string& a_code);
 }

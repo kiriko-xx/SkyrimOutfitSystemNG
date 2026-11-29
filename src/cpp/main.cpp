@@ -7,6 +7,7 @@
 #include "MenuUI.h"
 #include "AutoSwitch.h"
 #include "MorphRefresh.h"
+#include "MemoryGuard.h"
 #include "SceneOutfits.h"
 #include "Utility.h"
 #include "NGFeatures.h"
@@ -340,6 +341,7 @@ namespace {
         service->inner().check_consistency();
         SOS::AutoSwitch::Reset();
         SOS::MorphRefresh::Reset();
+        SOS::MemoryGuard::Reset();
         SOS::SceneOutfits::Reset();
         CancelPostLoadRefresh();
         LOG(debug, "Reverted to a fresh outfit state.");
@@ -352,6 +354,9 @@ namespace {
             if (!SOS::GameState::IsLoading()) {
                 SOS::MorphRefresh::Tick();
             }
+            // The crash guard watches the whole machine, not the game, so it keeps
+            // its own schedule even while a menu is open or a load is running.
+            SOS::MemoryGuard::Tick();
         } catch (...) {
             // A failed task allocation must not unwind through the Win32 callback.
         }
