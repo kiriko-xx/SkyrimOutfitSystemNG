@@ -1397,6 +1397,67 @@ namespace Hooking {
 
             // [0] third person, [1] first person. Main thread only, like the callers.
             BipedSnapshot g_lastBipedSnapshot[2];
+
+            // 1.5.112. 1.5.111 attached 761 pieces and grew private memory by 13736.6 MB,
+            // i.e. about 18 MB per piece that is never given back, and the crash is a read
+            // of an object that was already released. The question this probe answers is
+            // the only one left: who still holds the previous generation of clones. It
+            // takes one generation (a handful of nodes) so the pointers stay valid while
+            // they are read, reports their reference count at the next rebuild and drops
+            // the generation before that.
+            struct HeldGeneration {
+                bool valid = false;
+                unsigned seq = 0;
+                std::vector<RE::NiPointer<RE::NiAVObject>> clones;
+            };
+
+            // [0] third person, [1] first person. Main thread only, like the snapshot.
+            HeldGeneration g_heldGeneration[2];
+        }
+
+        // Collects the clones a finished biped holds, once each.
+        void CollectBipedClones(RE::BipedAnim* a_anim, std::vector<RE::NiPointer<RE::NiAVObject>>& a_out) {
+            if (!a_anim) return;
+            for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                for (const auto* slot : { &a_anim->objects[bit], &a_anim->bufferedObjects[bit] }) {
+                    const auto& clone = slot->partClone;
+                    if (!clone) continue;
+                    bool seen = false;
+                    for (const auto& existing : a_out) {
+                        if (existing.get() == clone.get()) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen) a_out.push_back(clone);
+                }
+            }
+        }
+
+        // Says what happened to the clones the previous rebuild left behind.
+        void ProbeHeldGeneration(RE::Actor* a_actor, unsigned a_seq, bool a_firstPerson) {
+            auto& held = g_heldGeneration[a_firstPerson ? 1 : 0];
+            if (!held.valid || held.clones.empty()) return;
+            const auto* root = a_actor->Get3D();
+            std::int32_t minRef = 0;
+            std::int32_t maxRef = 0;
+            std::size_t counted = 0;
+            std::size_t under = 0;
+            std::size_t oursAlone = 0;
+            for (const auto& pointer : held.clones) {
+                auto* clone = pointer.get();
+                if (!clone) continue;
+                const auto ref = clone->GetRefCount();
+                if (counted == 0 || ref < minRef) minRef = ref;
+                if (counted == 0 || ref > maxRef) maxRef = ref;
+                ++counted;
+                if (ref <= 1) ++oursAlone;
+                if (root && StillUnderRoot(clone, root)) ++under;
+            }
+            held.clones.clear();
+            held.valid = false;
+            if (counted == 0) return;
+            LOG(debug, "Refs: rebuild #{} {:08X} {} biped: the {} clone(s) of rebuild #{} report reference count {}..{} (this probe's own hold counted in), {} held only by this probe, {} still reachable from the actor's root.", a_seq, a_actor->GetFormID(), a_firstPerson ? "first person" : "third person", counted, held.seq, minRef, maxRef, oursAlone, under);
         }
 
         void AuditBipeds(RE::Actor* a_actor, unsigned a_seq) {
@@ -1406,6 +1467,7 @@ namespace Hooking {
             for (const bool firstPerson : { false, true }) {
                 auto* anim = a_actor->GetBiped(firstPerson).get();
                 if (!anim) continue;
+                ProbeHeldGeneration(a_actor, a_seq, firstPerson);
                 auto& previous = g_lastBipedSnapshot[firstPerson ? 1 : 0];
                 BipedSnapshot now;
                 now.valid = true;
@@ -1443,6 +1505,11 @@ namespace Hooking {
                     LOG(debug, "Audit: rebuild #{} {:08X} {} biped: clone 0x{:X} is reachable from {} place(s): {}.", a_seq, actor, firstPerson ? "first person" : "third person", reinterpret_cast<std::uintptr_t>(clone), slots.size(), where);
                 }
                 previous = now;
+                auto& held = g_heldGeneration[firstPerson ? 1 : 0];
+                held.clones.clear();
+                CollectBipedClones(anim, held.clones);
+                held.seq = a_seq;
+                held.valid = true;
             }
         }
 

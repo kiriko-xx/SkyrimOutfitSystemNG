@@ -368,7 +368,7 @@ if ($holdCallAt -lt 0) {
 # before the rebuild instead, with the reference count printed. The counts in that line are
 # the measurement of who still points at the old geometry.
 Assert-Contains $patchesHeader 'void DetachBipedClonesBeforeRebuild(RE::Actor* a_actor, unsigned a_seq);' 'the detach is declared'
-Assert-Contains $settings 'bool detachBeforeRebuild{ true };' 'the detach runs by default, it is not a probe switch'
+Assert-Contains $settings 'bool detachBeforeRebuild{ false };' '1.5.112 leaves the detach off, unlinking did not touch the crash'
 Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild)' 'the detach is read from the ini'
 Assert-Contains $settingsCpp 'ini.SetBoolValue("Debug", "DetachBeforeRebuild", detachBeforeRebuild)' 'the detach is written back to the ini'
 $detach = Get-Block $patches 'void DetachBipedClonesBeforeRebuild(RE::Actor* a_actor, unsigned a_seq) {' 'void ForgetActor(RE::FormID a_actor) {'
@@ -422,7 +422,7 @@ if ($skipAttachAt -lt 0 -or $applyAt -lt 0 -or $skipAttachAt -gt $applyAt) {
 # 34 MB a round and died at the 440th. So the damage follows the geometry the engine builds
 # again for every switch - and the geometry of the previous round is never given back. The
 # cache keeps a piece's clone and links it back into the biped instead of building a new one.
-Assert-Contains $settings 'bool cloneCache{ true };' 'the clone cache is on by default'
+Assert-Contains $settings 'bool cloneCache{ false };' '1.5.112 leaves the clone cache off (2 % hit rate, 18 MB a piece)'
 Assert-Contains $settings 'int cloneCacheSize{ 128 };' 'the clone cache is capped'
 Assert-Contains $settingsCpp 'ini.GetBoolValue("Debug", "CloneCache", cloneCache)' 'the cache switch is read from the ini'
 Assert-Contains $settingsCpp 'ini.GetLongValue("Debug", "CloneCacheSize", cloneCacheSize)' 'the cache cap is read from the ini'
@@ -450,10 +450,38 @@ if ($cacheAt -lt 0 -or $auditAt -lt 0 -or $cacheAt -gt $auditAt) {
     $failures++
 }
 
+# 4o) 1.5.112: the cache answered 2 % of the lookups and never saved a megabyte, and a clone
+# written straight into a slot draws wrong (SMP keeps the old bones), so it is off again. What
+# is left is the owner question: 18 MB per piece is never given back and the crash reads an
+# object that was already released. This probe holds exactly one generation of clones so the
+# pointers stay readable, then reports their reference count, whether the actor's root still
+# reaches them, and whether a physics skeleton renamed them.
+Assert-Contains $settings 'bool detachBeforeRebuild{ false };' '1.5.112 does not unlink clones before the rebuild'
+Assert-Contains $patches 'struct HeldGeneration {' 'one generation of clones is held for the read'
+Assert-Contains $patches 'HeldGeneration g_heldGeneration[2];' 'both bipeds keep their own held generation'
+Assert-Contains $patches 'void CollectBipedClones(RE::BipedAnim* a_anim, std::vector<RE::NiPointer<RE::NiAVObject>>& a_out)' 'the held set is collected from the finished biped'
+Assert-Contains $patches 'void ProbeHeldGeneration(RE::Actor* a_actor, unsigned a_seq, bool a_firstPerson)' 'the probe reads the previous generation'
+Assert-Contains $patches 'report reference count {}..{}' 'the probe reports the reference count range'
+Assert-Contains $patches 'still reachable from the actor' 'the probe reports whether the scene graph still holds them'
+Assert-Contains $patches 'held only by this probe' 'the probe separates a clone nobody else holds from an owned one'
+Assert-Contains $patches 'ProbeHeldGeneration(a_actor, a_seq, firstPerson);' 'the audit reads the previous generation'
+Assert-Contains $patches 'CollectBipedClones(anim, held.clones);' 'the audit holds the generation it just measured'
+$probeAt = $patches.IndexOf('ProbeHeldGeneration(a_actor, a_seq, firstPerson);')
+$previousAt = $patches.IndexOf('auto& previous = g_lastBipedSnapshot[firstPerson ? 1 : 0];')
+if ($probeAt -lt 0 -or $previousAt -lt 0 -or $probeAt -gt $previousAt) {
+    Write-Output 'FAIL the previous generation has to be read before the snapshot is replaced'
+    $failures++
+}
+$holdAt = $patches.IndexOf('CollectBipedClones(anim, held.clones);')
+$prevStoreAt = $patches.IndexOf('previous = now;')
+if ($holdAt -lt 0 -or $prevStoreAt -lt 0 -or $holdAt -lt $prevStoreAt) {
+    Write-Output 'FAIL the generation has to be held after the snapshot is stored'
+    $failures++
+}
 # 5) version
 $version = Read-RepoFile 'src/cpp/include/version.h'
-if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 111) {
-    Write-Output 'FAIL the version is below 1.5.111'
+if ($version -notmatch 'VERSION_PATCH (\d+)' -or [int]$Matches[1] -lt 112) {
+    Write-Output 'FAIL the version is below 1.5.112'
     $failures++
 }
 

@@ -134,7 +134,10 @@ namespace SOS
 		// checked for a parent node, unlinked from it, and counted in the log. The
 		// question it answers is the one 1.5.108 could not: whether the nodes the
 		// readers die on are still reachable from the scene graph. 0 turns it off.
-		bool detachBeforeRebuild{ true };
+		// 1.5.112 turns it off: 1.5.109's run showed the crash and the growth unchanged
+		// (2414 clones unlinked, still dead at rebuild 332), so unlinking is not the
+		// fix and it may well be what leaves the display set half old on screen.
+		bool detachBeforeRebuild{ false };
 
 		// [Debug] - 1.5.111. 1.5.110's bisect closed the last axis by numbers: 3549
 		// rebuilds that only hid real armour cost 8 ms each and left private memory
@@ -145,7 +148,12 @@ namespace SOS
 		// back into the biped on the next switch, so the engine has nothing new to
 		// build and nothing old to orphan.
 		// 0 restores the 1.5.110 behaviour: a fresh piece on every switch.
-		bool cloneCache{ true };
+		// 1.5.112 turns it off. The run that tried it hit the cache 24 times out of
+		// 1180 lookups (2 %): a 500-outfit list holds far more distinct armour pieces
+		// than 128 entries, and every entry is the geometry that is leaking anyway. The
+		// 24 relinked pieces also drew wrong (a clone written back into a slot has not
+		// been through the engine's finish step, so SMP keeps the old bones).
+		bool cloneCache{ false };
 
 		// [Debug] - how many armour pieces the cache above may hold. One entry is one
 		// node set, the same order of size as the 34 MB a rebuild leaked for seven
